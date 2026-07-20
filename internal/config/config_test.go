@@ -1,0 +1,122 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	contents := `{
+  "firecracker_bin": "/usr/local/bin/firecracker",
+  "jailer_bin": "/usr/local/bin/jailer",
+  "runtime_dir": "/var/lib/fire-fuse",
+  "profiles": {
+    "ubuntu-24": {
+      "kernel_image": "/var/lib/fire-fuse/images/vmlinux",
+      "rootfs_image": "/var/lib/fire-fuse/images/ubuntu.ext4",
+      "boot_args": "console=ttyS0 reboot=k panic=1"
+    }
+  }
+}`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.FirecrackerBin != "/usr/local/bin/firecracker" {
+		t.Errorf("FirecrackerBin = %q", cfg.FirecrackerBin)
+	}
+	profile, err := cfg.GetProfile("ubuntu-24")
+	if err != nil {
+		t.Fatalf("GetProfile() error = %v", err)
+	}
+	if profile.RootFSImage != "/var/lib/fire-fuse/images/ubuntu.ext4" {
+		t.Errorf("RootFSImage = %q", profile.RootFSImage)
+	}
+}
+
+func TestLoadRejectsUnknownField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"unexpected":true}`), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("Load() error = %v, want unknown field error", err)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*Config)
+	}{
+		{name: "missing firecracker", change: func(c *Config) { c.FirecrackerBin = "" }},
+		{name: "relative jailer", change: func(c *Config) { c.JailerBin = "bin/jailer" }},
+		{name: "relative runtime directory", change: func(c *Config) { c.RuntimeDir = "var/fire-fuse" }},
+		{name: "no profiles", change: func(c *Config) { c.Profiles = nil }},
+		{name: "unsafe profile name", change: func(c *Config) {
+			c.Profiles = map[string]Profile{"../ubuntu": validProfile()}
+		}},
+		{name: "long profile name", change: func(c *Config) {
+			c.Profiles = map[string]Profile{strings.Repeat("a", maxProfileNameLength+1): validProfile()}
+		}},
+		{name: "relative kernel", change: func(c *Config) {
+			profile := c.Profiles["ubuntu-24"]
+			profile.KernelImage = "images/vmlinux"
+			c.Profiles["ubuntu-24"] = profile
+		}},
+		{name: "missing rootfs", change: func(c *Config) {
+			profile := c.Profiles["ubuntu-24"]
+			profile.RootFSImage = ""
+			c.Profiles["ubuntu-24"] = profile
+		}},
+		{name: "blank boot args", change: func(c *Config) {
+			profile := c.Profiles["ubuntu-24"]
+			profile.BootArgs = "  "
+			c.Profiles["ubuntu-24"] = profile
+		}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := validConfig()
+			test.change(&cfg)
+			if err := cfg.Validate(); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("Validate() error = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
+func TestGetProfileNotFound(t *testing.T) {
+	if _, err := validConfig().GetProfile("missing"); !errors.Is(err, ErrProfileNotFound) {
+		t.Fatalf("GetProfile() error = %v, want ErrProfileNotFound", err)
+	}
+}
+
+func validConfig() Config {
+	return Config{
+		FirecrackerBin: "/usr/local/bin/firecracker",
+		JailerBin:      "/usr/local/bin/jailer",
+		RuntimeDir:     "/var/lib/fire-fuse",
+		Profiles: map[string]Profile{
+			"ubuntu-24": validProfile(),
+		},
+	}
+}
+
+func validProfile() Profile {
+	return Profile{
+		KernelImage: "/var/lib/fire-fuse/images/vmlinux",
+		RootFSImage: "/var/lib/fire-fuse/images/ubuntu.ext4",
+		BootArgs:    "console=ttyS0 reboot=k panic=1",
+	}
+}

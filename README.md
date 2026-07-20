@@ -58,6 +58,15 @@ The lifecycle package now defines an idempotent supervisor boundary for starting
 and stopping host runtimes. It is tested with a fake but is not connected to the
 HTTP creation path yet, so creating a record still leaves it in `starting`.
 
+## Host configuration
+
+`config.example.json` documents the host-owned Firecracker, jailer, runtime, and
+profile paths. Configuration decoding is strict, and all paths must be absolute.
+Profile names are the only boot-artifact selector exposed to API callers.
+
+The configuration loader is not wired into the executable yet. It validates
+structure but intentionally does not check host file existence at this stage.
+
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
 graceful shutdown with a five-second deadline.
 

@@ -1,0 +1,12 @@
+{
+  "firecracker_bin": "/usr/local/bin/firecracker",
+  "jailer_bin": "/usr/local/bin/jailer",
+  "runtime_dir": "/var/lib/fire-fuse",
+  "profiles": {
+    "ubuntu-24": {
+      "kernel_image": "/var/lib/fire-fuse/images/vmlinux-6.1",
+      "rootfs_image": "/var/lib/fire-fuse/images/ubuntu-24.ext4",
+      "boot_args": "console=ttyS0 reboot=k panic=1"
+    }
+  }
+}
