@@ -68,6 +68,10 @@ The jailer identity must use a non-root UID and GID. Per-VM jail paths follow
 `RUNTIME_DIR/FIRECRACKER_NAME/VM_ID/root`, with only that VM-specific directory
 eligible for eventual cleanup.
 
+Jail preparation copies the kernel read-only and creates a private writable
+rootfs copy, so guest writes cannot alter the configured profile image. Partial
+preparation is rolled back, while an existing VM directory is never overwritten.
+
 The configuration loader is not wired into the executable yet. It validates
 structure but intentionally does not check host file existence at this stage.
 

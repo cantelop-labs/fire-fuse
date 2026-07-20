@@ -15,9 +15,10 @@ const (
 )
 
 var (
-	ErrInvalidJailLayout = errors.New("invalid Firecracker jail layout")
-	ErrSocketPathTooLong = errors.New("Firecracker API socket path is too long")
-	vmIDPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
+	ErrInvalidJailLayout  = errors.New("invalid Firecracker jail layout")
+	ErrSocketPathTooLong  = errors.New("Firecracker API socket path is too long")
+	executableNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	vmIDPattern           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
 )
 
 // JailLayout contains host-visible and jailed paths for one microVM.
@@ -56,6 +57,13 @@ func NewJailLayout(chrootBaseDir, firecrackerBin, vmID string) (JailLayout, erro
 	}
 
 	executableName := filepath.Base(firecrackerBin)
+	if !executableNamePattern.MatchString(executableName) {
+		return JailLayout{}, fmt.Errorf("%w: invalid executable name %q", ErrInvalidJailLayout, executableName)
+	}
+	return buildJailLayout(chrootBaseDir, executableName, vmID)
+}
+
+func buildJailLayout(chrootBaseDir, executableName, vmID string) (JailLayout, error) {
 	vmDir := filepath.Join(chrootBaseDir, executableName, vmID)
 	rootDir := filepath.Join(vmDir, "root")
 	hostAPISocket := filepath.Join(rootDir, jailedAPISocketPath)
@@ -83,6 +91,30 @@ func NewJailLayout(chrootBaseDir, firecrackerBin, vmID string) (JailLayout, erro
 		HostRootFSImage: filepath.Join(rootDir, jailedRootFSImagePath),
 		JailedRootFS:    jailedRootFSImagePath,
 	}, nil
+}
+
+func (l JailLayout) validate() error {
+	if err := validateCleanAbsolutePath(l.ChrootBaseDir); err != nil {
+		return fmt.Errorf("%w: chroot base: %v", ErrInvalidJailLayout, err)
+	}
+	if l.ChrootBaseDir == string(filepath.Separator) {
+		return fmt.Errorf("%w: chroot base cannot be the filesystem root", ErrInvalidJailLayout)
+	}
+	if !executableNamePattern.MatchString(l.ExecutableName) {
+		return fmt.Errorf("%w: invalid executable name %q", ErrInvalidJailLayout, l.ExecutableName)
+	}
+	if !vmIDPattern.MatchString(l.VMID) {
+		return fmt.Errorf("%w: invalid VM ID %q", ErrInvalidJailLayout, l.VMID)
+	}
+
+	expected, err := buildJailLayout(l.ChrootBaseDir, l.ExecutableName, l.VMID)
+	if err != nil {
+		return err
+	}
+	if l != expected {
+		return fmt.Errorf("%w: derived paths were modified", ErrInvalidJailLayout)
+	}
+	return nil
 }
 
 func validateCleanAbsolutePath(path string) error {

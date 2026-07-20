@@ -49,6 +49,7 @@ func TestNewJailLayoutRejectsUnsafeInputs(t *testing.T) {
 		{name: "unclean base", base: "/var/lib/../fire-fuse", binary: "/usr/bin/firecracker", vmID: "vm-1", wantErr: ErrInvalidJailLayout},
 		{name: "relative binary", base: "/var/lib/fire-fuse", binary: "bin/firecracker", vmID: "vm-1", wantErr: ErrInvalidJailLayout},
 		{name: "root binary", base: "/var/lib/fire-fuse", binary: "/", vmID: "vm-1", wantErr: ErrInvalidJailLayout},
+		{name: "unsafe binary name", base: "/var/lib/fire-fuse", binary: "/usr/bin/firecracker@bad", vmID: "vm-1", wantErr: ErrInvalidJailLayout},
 		{name: "slash in ID", base: "/var/lib/fire-fuse", binary: "/usr/bin/firecracker", vmID: "../vm-1", wantErr: ErrInvalidJailLayout},
 		{name: "underscore in ID", base: "/var/lib/fire-fuse", binary: "/usr/bin/firecracker", vmID: "vm_1", wantErr: ErrInvalidJailLayout},
 		{name: "long ID", base: "/var/lib/fire-fuse", binary: "/usr/bin/firecracker", vmID: strings.Repeat("a", 65), wantErr: ErrInvalidJailLayout},
