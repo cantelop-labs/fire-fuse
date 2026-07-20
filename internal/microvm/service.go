@@ -70,6 +70,16 @@ func (s *Service) Create(spec CreateSpec) (Machine, error) {
 	return machine, nil
 }
 
+// Get returns one microVM by ID.
+func (s *Service) Get(id string) (Machine, error) {
+	return s.store.Get(id)
+}
+
+// List returns all known microVMs in the store's stable order.
+func (s *Service) List() ([]Machine, error) {
+	return s.store.List()
+}
+
 func validateCreateSpec(spec CreateSpec) error {
 	if strings.TrimSpace(spec.Profile) == "" {
 		return fmt.Errorf("%w: profile is required", ErrInvalidSpec)

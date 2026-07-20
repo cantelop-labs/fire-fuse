@@ -67,7 +67,10 @@ func TestMemoryStoreListIsStable(t *testing.T) {
 		}
 	}
 
-	machines := store.List()
+	machines, err := store.List()
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
 	if got, want := len(machines), 2; got != want {
 		t.Fatalf("len(List()) = %d, want %d", got, want)
 	}

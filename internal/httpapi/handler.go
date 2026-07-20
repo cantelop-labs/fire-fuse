@@ -12,11 +12,25 @@ type Creator interface {
 	Create(microvm.CreateSpec) (microvm.Machine, error)
 }
 
+// Reader is the lifecycle behavior needed by the inspection endpoints.
+type Reader interface {
+	Get(id string) (microvm.Machine, error)
+	List() ([]microvm.Machine, error)
+}
+
+// Lifecycle is the complete microVM behavior currently exposed over HTTP.
+type Lifecycle interface {
+	Creator
+	Reader
+}
+
 // NewHandler builds the HTTP API without starting a network listener.
-func NewHandler(creator Creator) http.Handler {
+func NewHandler(lifecycle Lifecycle) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health)
-	mux.HandleFunc("POST /v1/vms", createMachine(creator))
+	mux.HandleFunc("POST /v1/vms", createMachine(lifecycle))
+	mux.HandleFunc("GET /v1/vms", listMachines(lifecycle))
+	mux.HandleFunc("GET /v1/vms/{id}", getMachine(lifecycle))
 
 	return mux
 }

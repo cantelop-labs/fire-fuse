@@ -17,6 +17,14 @@ func (f creatorFunc) Create(spec microvm.CreateSpec) (microvm.Machine, error) {
 	return f(spec)
 }
 
+func (f creatorFunc) Get(string) (microvm.Machine, error) {
+	return microvm.Machine{}, microvm.ErrNotFound
+}
+
+func (f creatorFunc) List() ([]microvm.Machine, error) {
+	return []microvm.Machine{}, nil
+}
+
 func TestCreateMachine(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
 	wantMachine := microvm.Machine{

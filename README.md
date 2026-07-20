@@ -38,6 +38,13 @@ curl --request POST http://127.0.0.1:8080/v1/vms \
 The API returns `202 Accepted` and a record in the `starting` state. At this
 stage that record is held only in memory; no Firecracker process is launched.
 
+Inspect all records or one record by ID:
+
+```sh
+curl http://127.0.0.1:8080/v1/vms
+curl http://127.0.0.1:8080/v1/vms/VM_ID
+```
+
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
 graceful shutdown with a five-second deadline.
 

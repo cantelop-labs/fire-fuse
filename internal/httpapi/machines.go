@@ -29,6 +29,10 @@ type machineResponse struct {
 	UpdatedAt time.Time     `json:"updated_at"`
 }
 
+type machineListResponse struct {
+	Items []machineResponse `json:"items"`
+}
+
 func createMachine(creator Creator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		request, err := decodeCreateMachineRequest(w, r)
@@ -52,6 +56,38 @@ func createMachine(creator Creator) http.HandlerFunc {
 		}
 
 		writeJSON(w, http.StatusAccepted, newMachineResponse(machine))
+	}
+}
+
+func listMachines(reader Reader) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		machines, err := reader.List()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not list microVMs")
+			return
+		}
+		items := make([]machineResponse, len(machines))
+		for i, machine := range machines {
+			items[i] = newMachineResponse(machine)
+		}
+
+		writeJSON(w, http.StatusOK, machineListResponse{Items: items})
+	}
+}
+
+func getMachine(reader Reader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine, err := reader.Get(r.PathValue("id"))
+		if errors.Is(err, microvm.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "microVM not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not retrieve microVM")
+			return
+		}
+
+		writeJSON(w, http.StatusOK, newMachineResponse(machine))
 	}
 }
 

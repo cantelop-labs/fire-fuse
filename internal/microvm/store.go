@@ -18,7 +18,7 @@ var (
 type Store interface {
 	Create(Machine) error
 	Get(id string) (Machine, error)
-	List() []Machine
+	List() ([]Machine, error)
 	Transition(id string, next State, at time.Time) (Machine, error)
 }
 
@@ -60,7 +60,7 @@ func (s *MemoryStore) Get(id string) (Machine, error) {
 	return machine, nil
 }
 
-func (s *MemoryStore) List() []Machine {
+func (s *MemoryStore) List() ([]Machine, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -72,7 +72,7 @@ func (s *MemoryStore) List() []Machine {
 		return machines[i].ID < machines[j].ID
 	})
 
-	return machines
+	return machines, nil
 }
 
 func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, error) {

@@ -1,0 +1,143 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stepandel/fire-fuse/internal/microvm"
+)
+
+type readerLifecycle struct {
+	creatorFunc
+	get  func(string) (microvm.Machine, error)
+	list func() ([]microvm.Machine, error)
+}
+
+func (l readerLifecycle) Get(id string) (microvm.Machine, error) {
+	return l.get(id)
+}
+
+func (l readerLifecycle) List() ([]microvm.Machine, error) {
+	return l.list()
+}
+
+func TestGetMachine(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
+	want := microvm.Machine{ID: "vm-test", State: microvm.StateStarting, CreatedAt: now, UpdatedAt: now}
+	var receivedID string
+	handler := NewHandler(readerLifecycle{
+		get: func(id string) (microvm.Machine, error) {
+			receivedID = id
+			return want, nil
+		},
+		list: func() ([]microvm.Machine, error) { return nil, nil },
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/v1/vms/vm-test", nil)
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if receivedID != "vm-test" {
+		t.Errorf("Get() ID = %q, want vm-test", receivedID)
+	}
+	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) {
+		t.Errorf("body = %s, want machine ID", body)
+	}
+}
+
+func TestGetMachineMapsErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "not found", err: microvm.ErrNotFound, wantStatus: http.StatusNotFound, wantCode: "not_found"},
+		{name: "internal failure", err: errors.New("store unavailable"), wantStatus: http.StatusInternalServerError, wantCode: "internal_error"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := NewHandler(readerLifecycle{
+				get:  func(string) (microvm.Machine, error) { return microvm.Machine{}, test.err },
+				list: func() ([]microvm.Machine, error) { return nil, nil },
+			})
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/v1/vms/vm-missing", nil)
+
+			handler.ServeHTTP(recorder, request)
+
+			if recorder.Code != test.wantStatus {
+				t.Errorf("status = %d, want %d", recorder.Code, test.wantStatus)
+			}
+			if body := recorder.Body.String(); !strings.Contains(body, `"code":"`+test.wantCode+`"`) {
+				t.Errorf("body = %s, want error code %q", body, test.wantCode)
+			}
+		})
+	}
+}
+
+func TestListMachines(t *testing.T) {
+	handler := NewHandler(readerLifecycle{
+		get: func(string) (microvm.Machine, error) { return microvm.Machine{}, microvm.ErrNotFound },
+		list: func() ([]microvm.Machine, error) {
+			return []microvm.Machine{
+				{ID: "vm-a", State: microvm.StateRunning},
+				{ID: "vm-b", State: microvm.StateStarting},
+			}, nil
+		},
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/v1/vms", nil)
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if body := recorder.Body.String(); !strings.Contains(body, `"items":[`) ||
+		!strings.Contains(body, `"id":"vm-a"`) ||
+		!strings.Contains(body, `"id":"vm-b"`) {
+		t.Errorf("body = %s, want both machines in an items array", body)
+	}
+}
+
+func TestListMachinesReturnsEmptyArray(t *testing.T) {
+	handler := NewHandler(readerLifecycle{
+		get:  func(string) (microvm.Machine, error) { return microvm.Machine{}, microvm.ErrNotFound },
+		list: func() ([]microvm.Machine, error) { return nil, nil },
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/v1/vms", nil)
+
+	handler.ServeHTTP(recorder, request)
+
+	if got, want := recorder.Body.String(), "{\"items\":[]}\n"; got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+}
+
+func TestListMachinesMapsStorageError(t *testing.T) {
+	handler := NewHandler(readerLifecycle{
+		get:  func(string) (microvm.Machine, error) { return microvm.Machine{}, microvm.ErrNotFound },
+		list: func() ([]microvm.Machine, error) { return nil, errors.New("store unavailable") },
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/v1/vms", nil)
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
+	}
+	if body := recorder.Body.String(); !strings.Contains(body, `"code":"internal_error"`) {
+		t.Errorf("body = %s, want internal_error", body)
+	}
+}
