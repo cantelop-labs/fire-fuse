@@ -13,6 +13,8 @@ func TestLoad(t *testing.T) {
 	contents := `{
   "firecracker_bin": "/usr/local/bin/firecracker",
   "jailer_bin": "/usr/local/bin/jailer",
+  "jailer_uid": 1000,
+  "jailer_gid": 1000,
   "runtime_dir": "/var/lib/fire-fuse",
   "profiles": {
     "ubuntu-24": {
@@ -60,7 +62,11 @@ func TestValidate(t *testing.T) {
 	}{
 		{name: "missing firecracker", change: func(c *Config) { c.FirecrackerBin = "" }},
 		{name: "relative jailer", change: func(c *Config) { c.JailerBin = "bin/jailer" }},
+		{name: "root jailer UID", change: func(c *Config) { c.JailerUID = 0 }},
+		{name: "root jailer GID", change: func(c *Config) { c.JailerGID = 0 }},
 		{name: "relative runtime directory", change: func(c *Config) { c.RuntimeDir = "var/fire-fuse" }},
+		{name: "root runtime directory", change: func(c *Config) { c.RuntimeDir = "/" }},
+		{name: "unclean runtime directory", change: func(c *Config) { c.RuntimeDir = "/var/lib/../fire-fuse" }},
 		{name: "no profiles", change: func(c *Config) { c.Profiles = nil }},
 		{name: "unsafe profile name", change: func(c *Config) {
 			c.Profiles = map[string]Profile{"../ubuntu": validProfile()}
@@ -106,6 +112,8 @@ func validConfig() Config {
 	return Config{
 		FirecrackerBin: "/usr/local/bin/firecracker",
 		JailerBin:      "/usr/local/bin/jailer",
+		JailerUID:      1000,
+		JailerGID:      1000,
 		RuntimeDir:     "/var/lib/fire-fuse",
 		Profiles: map[string]Profile{
 			"ubuntu-24": validProfile(),

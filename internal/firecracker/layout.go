@@ -1,0 +1,96 @@
+package firecracker
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+)
+
+const (
+	jailedAPISocketPath        = "/run/firecracker.socket"
+	jailedKernelImagePath      = "/vmlinux"
+	jailedRootFSImagePath      = "/rootfs.ext4"
+	maxLinuxUnixSocketPathSize = 107
+)
+
+var (
+	ErrInvalidJailLayout = errors.New("invalid Firecracker jail layout")
+	ErrSocketPathTooLong = errors.New("Firecracker API socket path is too long")
+	vmIDPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
+)
+
+// JailLayout contains host-visible and jailed paths for one microVM.
+type JailLayout struct {
+	ChrootBaseDir   string
+	ExecutableName  string
+	VMID            string
+	VMDir           string
+	RootDir         string
+	ExecutableCopy  string
+	PIDFile         string
+	HostAPISocket   string
+	JailedAPISocket string
+	HostKernelImage string
+	JailedKernel    string
+	HostRootFSImage string
+	JailedRootFS    string
+}
+
+// NewJailLayout derives the directory convention implemented by the jailer.
+func NewJailLayout(chrootBaseDir, firecrackerBin, vmID string) (JailLayout, error) {
+	if err := validateCleanAbsolutePath(chrootBaseDir); err != nil {
+		return JailLayout{}, fmt.Errorf("%w: chroot base: %v", ErrInvalidJailLayout, err)
+	}
+	if chrootBaseDir == string(filepath.Separator) {
+		return JailLayout{}, fmt.Errorf("%w: chroot base cannot be the filesystem root", ErrInvalidJailLayout)
+	}
+	if err := validateCleanAbsolutePath(firecrackerBin); err != nil {
+		return JailLayout{}, fmt.Errorf("%w: Firecracker binary: %v", ErrInvalidJailLayout, err)
+	}
+	if firecrackerBin == string(filepath.Separator) {
+		return JailLayout{}, fmt.Errorf("%w: Firecracker binary cannot be the filesystem root", ErrInvalidJailLayout)
+	}
+	if !vmIDPattern.MatchString(vmID) {
+		return JailLayout{}, fmt.Errorf("%w: invalid VM ID %q", ErrInvalidJailLayout, vmID)
+	}
+
+	executableName := filepath.Base(firecrackerBin)
+	vmDir := filepath.Join(chrootBaseDir, executableName, vmID)
+	rootDir := filepath.Join(vmDir, "root")
+	hostAPISocket := filepath.Join(rootDir, jailedAPISocketPath)
+	if len([]byte(hostAPISocket)) > maxLinuxUnixSocketPathSize {
+		return JailLayout{}, fmt.Errorf(
+			"%w: %d bytes exceeds %d",
+			ErrSocketPathTooLong,
+			len([]byte(hostAPISocket)),
+			maxLinuxUnixSocketPathSize,
+		)
+	}
+
+	return JailLayout{
+		ChrootBaseDir:   chrootBaseDir,
+		ExecutableName:  executableName,
+		VMID:            vmID,
+		VMDir:           vmDir,
+		RootDir:         rootDir,
+		ExecutableCopy:  filepath.Join(rootDir, executableName),
+		PIDFile:         filepath.Join(rootDir, executableName+".pid"),
+		HostAPISocket:   hostAPISocket,
+		JailedAPISocket: jailedAPISocketPath,
+		HostKernelImage: filepath.Join(rootDir, jailedKernelImagePath),
+		JailedKernel:    jailedKernelImagePath,
+		HostRootFSImage: filepath.Join(rootDir, jailedRootFSImagePath),
+		JailedRootFS:    jailedRootFSImagePath,
+	}, nil
+}
+
+func validateCleanAbsolutePath(path string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("path must be absolute")
+	}
+	if filepath.Clean(path) != path {
+		return errors.New("path must already be clean")
+	}
+	return nil
+}

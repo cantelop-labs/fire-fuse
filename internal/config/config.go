@@ -24,6 +24,8 @@ var (
 type Config struct {
 	FirecrackerBin string             `json:"firecracker_bin"`
 	JailerBin      string             `json:"jailer_bin"`
+	JailerUID      int                `json:"jailer_uid"`
+	JailerGID      int                `json:"jailer_gid"`
 	RuntimeDir     string             `json:"runtime_dir"`
 	Profiles       map[string]Profile `json:"profiles"`
 }
@@ -68,6 +70,12 @@ func (c Config) Validate() error {
 	if err := validateAbsolutePath("jailer_bin", c.JailerBin); err != nil {
 		return err
 	}
+	if c.JailerUID < 1 {
+		return fmt.Errorf("%w: jailer_uid must be a non-root UID", ErrInvalid)
+	}
+	if c.JailerGID < 1 {
+		return fmt.Errorf("%w: jailer_gid must be a non-root GID", ErrInvalid)
+	}
 	if err := validateAbsolutePath("runtime_dir", c.RuntimeDir); err != nil {
 		return err
 	}
@@ -108,6 +116,12 @@ func validateAbsolutePath(field, path string) error {
 	}
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("%w: %s must be an absolute path", ErrInvalid, field)
+	}
+	if filepath.Clean(path) != path {
+		return fmt.Errorf("%w: %s must already be a clean path", ErrInvalid, field)
+	}
+	if path == string(filepath.Separator) {
+		return fmt.Errorf("%w: %s cannot be the filesystem root", ErrInvalid, field)
 	}
 	return nil
 }

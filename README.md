@@ -64,6 +64,10 @@ HTTP creation path yet, so creating a record still leaves it in `starting`.
 profile paths. Configuration decoding is strict, and all paths must be absolute.
 Profile names are the only boot-artifact selector exposed to API callers.
 
+The jailer identity must use a non-root UID and GID. Per-VM jail paths follow
+`RUNTIME_DIR/FIRECRACKER_NAME/VM_ID/root`, with only that VM-specific directory
+eligible for eventual cleanup.
+
 The configuration loader is not wired into the executable yet. It validates
 structure but intentionally does not check host file existence at this stage.
 

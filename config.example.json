@@ -1,6 +1,8 @@
 {
   "firecracker_bin": "/usr/local/bin/firecracker",
   "jailer_bin": "/usr/local/bin/jailer",
+  "jailer_uid": 1000,
+  "jailer_gid": 1000,
   "runtime_dir": "/var/lib/fire-fuse",
   "profiles": {
     "ubuntu-24": {
