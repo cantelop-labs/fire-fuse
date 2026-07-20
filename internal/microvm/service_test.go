@@ -14,6 +14,7 @@ func TestServiceCreate(t *testing.T) {
 	localTime := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.FixedZone("test", -7*60*60))
 	service := newService(
 		store,
+		nil,
 		func() time.Time { return localTime },
 		func() (string, error) { return "vm-test", nil },
 	)
@@ -77,6 +78,7 @@ func TestServiceCreatePropagatesIDFailure(t *testing.T) {
 	wantErr := errors.New("random source unavailable")
 	service := newService(
 		NewMemoryStore(),
+		nil,
 		time.Now,
 		func() (string, error) { return "", wantErr },
 	)
@@ -114,6 +116,7 @@ func TestServiceTerminate(t *testing.T) {
 	clockCall := 0
 	service := newService(
 		store,
+		nil,
 		func() time.Time {
 			at := transitionTimes[clockCall]
 			clockCall++
@@ -153,6 +156,7 @@ func TestServiceTerminateResumesStoppingMachine(t *testing.T) {
 	clockCalls := 0
 	service := newService(
 		store,
+		nil,
 		func() time.Time {
 			clockCalls++
 			return time.Now()

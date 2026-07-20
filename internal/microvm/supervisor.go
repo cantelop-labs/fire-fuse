@@ -1,0 +1,12 @@
+package microvm
+
+import "context"
+
+// Supervisor owns the host-side runtime resources for a microVM.
+//
+// Implementations must make Start and Stop idempotent for a given Machine.ID.
+// This lets the lifecycle service safely retry after an ambiguous failure.
+type Supervisor interface {
+	Start(context.Context, Machine) error
+	Stop(context.Context, Machine) error
+}

@@ -1,6 +1,7 @@
 package microvm
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -9,7 +10,10 @@ import (
 	"time"
 )
 
-var ErrInvalidSpec = errors.New("invalid microVM specification")
+var (
+	ErrInvalidSpec           = errors.New("invalid microVM specification")
+	ErrSupervisorUnavailable = errors.New("microVM supervisor is unavailable")
+)
 
 // CreateSpec contains the caller-selected shape of a new microVM.
 type CreateSpec struct {
@@ -20,21 +24,28 @@ type CreateSpec struct {
 
 // Service coordinates lifecycle decisions around the state store.
 type Service struct {
-	store Store
-	now   func() time.Time
-	newID func() (string, error)
+	store      Store
+	supervisor Supervisor
+	now        func() time.Time
+	newID      func() (string, error)
 }
 
 // NewService builds a lifecycle service using secure IDs and the system clock.
 func NewService(store Store) *Service {
-	return newService(store, time.Now, randomID)
+	return newService(store, nil, time.Now, randomID)
 }
 
-func newService(store Store, now func() time.Time, newID func() (string, error)) *Service {
+// NewServiceWithSupervisor builds a lifecycle service that can start runtimes.
+func NewServiceWithSupervisor(store Store, supervisor Supervisor) *Service {
+	return newService(store, supervisor, time.Now, randomID)
+}
+
+func newService(store Store, supervisor Supervisor, now func() time.Time, newID func() (string, error)) *Service {
 	return &Service{
-		store: store,
-		now:   now,
-		newID: newID,
+		store:      store,
+		supervisor: supervisor,
+		now:        now,
+		newID:      newID,
 	}
 }
 
@@ -80,10 +91,46 @@ func (s *Service) List() ([]Machine, error) {
 	return s.store.List()
 }
 
+// Start asks the supervisor to start a recorded microVM and persists the result.
+func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
+	machine, err := s.store.Get(id)
+	if err != nil {
+		return Machine{}, fmt.Errorf("retrieve microVM for start: %w", err)
+	}
+	if machine.State == StateRunning {
+		return machine, nil
+	}
+	if machine.State != StateStarting {
+		return Machine{}, fmt.Errorf("%w: cannot start from %s", ErrInvalidTransition, machine.State)
+	}
+	if s.supervisor == nil {
+		return Machine{}, ErrSupervisorUnavailable
+	}
+
+	if err := s.supervisor.Start(ctx, machine); err != nil {
+		failed, transitionErr := s.store.Transition(id, StateFailed, s.now().UTC())
+		if transitionErr != nil {
+			return Machine{}, errors.Join(fmt.Errorf("start microVM runtime: %w", err), transitionErr)
+		}
+		return failed, fmt.Errorf("start microVM runtime: %w", err)
+	}
+
+	running, err := s.store.Transition(id, StateRunning, s.now().UTC())
+	if err == nil {
+		return running, nil
+	}
+
+	cleanupErr := s.supervisor.Stop(ctx, machine)
+	return Machine{}, errors.Join(
+		fmt.Errorf("mark microVM running: %w", err),
+		wrapCleanupError(cleanupErr),
+	)
+}
+
 // Terminate moves a microVM through stopping to terminated.
 //
-// The operation is idempotent. Runtime cleanup will be inserted between these
-// two persisted transitions when a Firecracker supervisor is introduced.
+// The operation is idempotent. Supervisor cleanup is not invoked here yet; it
+// will be inserted between the two transitions with the concrete runtime.
 func (s *Service) Terminate(id string) (Machine, error) {
 	for {
 		machine, err := s.store.Get(id)
@@ -116,6 +163,13 @@ func (s *Service) Terminate(id string) (Machine, error) {
 			return machine, nil
 		}
 	}
+}
+
+func wrapCleanupError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("clean up runtime after state failure: %w", err)
 }
 
 func validateCreateSpec(spec CreateSpec) error {

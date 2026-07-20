@@ -54,6 +54,10 @@ curl --request DELETE http://127.0.0.1:8080/v1/vms/VM_ID
 Termination is idempotent. Until process supervision is implemented, this only
 advances the stored lifecycle through `stopping` to `terminated`.
 
+The lifecycle package now defines an idempotent supervisor boundary for starting
+and stopping host runtimes. It is tested with a fake but is not connected to the
+HTTP creation path yet, so creating a record still leaves it in `starting`.
+
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
 graceful shutdown with a five-second deadline.
 
