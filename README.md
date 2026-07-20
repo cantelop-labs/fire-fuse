@@ -14,6 +14,20 @@ The first implementation targets one Linux host with KVM and will own:
 - TAP-device allocation and cleanup; and
 - a small, idempotent HTTP API.
 
-The project is being built in small, reviewable commits. The current commit only
-establishes the Go module and repository conventions; it does not run a service
-or modify host networking.
+## Run locally
+
+```sh
+go run ./cmd/fire-fuse
+```
+
+The server listens on `127.0.0.1:8080` by default. Its first endpoint reports
+whether the HTTP process is alive:
+
+```sh
+curl http://127.0.0.1:8080/healthz
+```
+
+Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
+graceful shutdown with a five-second deadline.
+
+The service does not manage Firecracker or modify host networking yet.
