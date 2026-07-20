@@ -1,0 +1,94 @@
+package microvm
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+var ErrInvalidSpec = errors.New("invalid microVM specification")
+
+// CreateSpec contains the caller-selected shape of a new microVM.
+type CreateSpec struct {
+	Profile   string
+	VCPUs     int
+	MemoryMiB int
+}
+
+// Service coordinates lifecycle decisions around the state store.
+type Service struct {
+	store Store
+	now   func() time.Time
+	newID func() (string, error)
+}
+
+// NewService builds a lifecycle service using secure IDs and the system clock.
+func NewService(store Store) *Service {
+	return newService(store, time.Now, randomID)
+}
+
+func newService(store Store, now func() time.Time, newID func() (string, error)) *Service {
+	return &Service{
+		store: store,
+		now:   now,
+		newID: newID,
+	}
+}
+
+// Create records a validated microVM in the starting state.
+//
+// Recording starting does not mean Firecracker is running yet. A later step
+// will hand this machine to a process supervisor and transition it to running.
+func (s *Service) Create(spec CreateSpec) (Machine, error) {
+	if err := validateCreateSpec(spec); err != nil {
+		return Machine{}, err
+	}
+
+	id, err := s.newID()
+	if err != nil {
+		return Machine{}, fmt.Errorf("generate microVM ID: %w", err)
+	}
+
+	now := s.now().UTC()
+	machine := Machine{
+		ID:        id,
+		Profile:   spec.Profile,
+		VCPUs:     spec.VCPUs,
+		MemoryMiB: spec.MemoryMiB,
+		State:     StateStarting,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+
+	if err := s.store.Create(machine); err != nil {
+		return Machine{}, fmt.Errorf("record microVM: %w", err)
+	}
+
+	return machine, nil
+}
+
+func validateCreateSpec(spec CreateSpec) error {
+	if strings.TrimSpace(spec.Profile) == "" {
+		return fmt.Errorf("%w: profile is required", ErrInvalidSpec)
+	}
+	if spec.VCPUs < 1 {
+		return fmt.Errorf("%w: vCPUs must be at least 1", ErrInvalidSpec)
+	}
+	if spec.MemoryMiB < 1 {
+		return fmt.Errorf("%w: memory must be at least 1 MiB", ErrInvalidSpec)
+	}
+
+	return nil
+}
+
+func randomID() (string, error) {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+
+	return "vm-" + hex.EncodeToString(bytes), nil
+}
