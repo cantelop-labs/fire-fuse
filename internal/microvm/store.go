@@ -1,0 +1,103 @@
+package microvm
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+)
+
+var (
+	ErrAlreadyExists     = errors.New("microVM already exists")
+	ErrNotFound          = errors.New("microVM not found")
+	ErrInvalidTransition = errors.New("invalid microVM state transition")
+)
+
+// Store describes the state operations needed by the lifecycle service.
+type Store interface {
+	Create(Machine) error
+	Get(id string) (Machine, error)
+	List() []Machine
+	Transition(id string, next State, at time.Time) (Machine, error)
+}
+
+// MemoryStore keeps microVM state in process memory.
+//
+// It is suitable for developing the lifecycle behavior, but all state is lost
+// when fire-fuse exits. A durable implementation will replace it later.
+type MemoryStore struct {
+	mu       sync.RWMutex
+	machines map[string]Machine
+}
+
+// NewMemoryStore returns an empty, concurrency-safe store.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{machines: make(map[string]Machine)}
+}
+
+func (s *MemoryStore) Create(machine Machine) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, exists := s.machines[machine.ID]; exists {
+		return fmt.Errorf("%w: %s", ErrAlreadyExists, machine.ID)
+	}
+
+	s.machines[machine.ID] = machine
+	return nil
+}
+
+func (s *MemoryStore) Get(id string) (Machine, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	machine, exists := s.machines[id]
+	if !exists {
+		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+
+	return machine, nil
+}
+
+func (s *MemoryStore) List() []Machine {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	machines := make([]Machine, 0, len(s.machines))
+	for _, machine := range s.machines {
+		machines = append(machines, machine)
+	}
+	sort.Slice(machines, func(i, j int) bool {
+		return machines[i].ID < machines[j].ID
+	})
+
+	return machines
+}
+
+func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	machine, exists := s.machines[id]
+	if !exists {
+		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if machine.State == next {
+		return machine, nil
+	}
+	if !CanTransition(machine.State, next) {
+		return Machine{}, fmt.Errorf(
+			"%w: %s -> %s",
+			ErrInvalidTransition,
+			machine.State,
+			next,
+		)
+	}
+
+	machine.State = next
+	machine.UpdatedAt = at
+	s.machines[id] = machine
+
+	return machine, nil
+}

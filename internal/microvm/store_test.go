@@ -1,0 +1,88 @@
+package microvm
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestMemoryStoreLifecycle(t *testing.T) {
+	store := NewMemoryStore()
+	createdAt := time.Date(2026, time.July, 20, 12, 0, 0, 0, time.UTC)
+	machine := Machine{
+		ID:        "vm-001",
+		Profile:   "ubuntu-24",
+		VCPUs:     1,
+		MemoryMiB: 256,
+		State:     StateStarting,
+		CreatedAt: createdAt,
+		UpdatedAt: createdAt,
+	}
+
+	if err := store.Create(machine); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := store.Create(machine); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("second Create() error = %v, want ErrAlreadyExists", err)
+	}
+
+	runningAt := createdAt.Add(time.Second)
+	running, err := store.Transition(machine.ID, StateRunning, runningAt)
+	if err != nil {
+		t.Fatalf("Transition() error = %v", err)
+	}
+	if running.State != StateRunning {
+		t.Errorf("State = %q, want %q", running.State, StateRunning)
+	}
+	if !running.UpdatedAt.Equal(runningAt) {
+		t.Errorf("UpdatedAt = %s, want %s", running.UpdatedAt, runningAt)
+	}
+
+	unchanged, err := store.Transition(machine.ID, StateRunning, runningAt.Add(time.Second))
+	if err != nil {
+		t.Fatalf("idempotent Transition() error = %v", err)
+	}
+	if !unchanged.UpdatedAt.Equal(runningAt) {
+		t.Errorf("idempotent transition changed UpdatedAt to %s", unchanged.UpdatedAt)
+	}
+
+	if _, err := store.Transition(machine.ID, StateTerminated, runningAt); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("invalid Transition() error = %v, want ErrInvalidTransition", err)
+	}
+
+	stored, err := store.Get(machine.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if stored.State != StateRunning {
+		t.Errorf("stored State = %q, want %q", stored.State, StateRunning)
+	}
+}
+
+func TestMemoryStoreListIsStable(t *testing.T) {
+	store := NewMemoryStore()
+	for _, id := range []string{"vm-b", "vm-a"} {
+		if err := store.Create(Machine{ID: id, State: StateStarting}); err != nil {
+			t.Fatalf("Create(%q) error = %v", id, err)
+		}
+	}
+
+	machines := store.List()
+	if got, want := len(machines), 2; got != want {
+		t.Fatalf("len(List()) = %d, want %d", got, want)
+	}
+	if machines[0].ID != "vm-a" || machines[1].ID != "vm-b" {
+		t.Fatalf("List() IDs = [%q, %q], want [vm-a, vm-b]", machines[0].ID, machines[1].ID)
+	}
+}
+
+func TestMemoryStoreNotFound(t *testing.T) {
+	store := NewMemoryStore()
+
+	if _, err := store.Get("missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get() error = %v, want ErrNotFound", err)
+	}
+	if _, err := store.Transition("missing", StateRunning, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Transition() error = %v, want ErrNotFound", err)
+	}
+}
