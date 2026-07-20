@@ -45,6 +45,15 @@ curl http://127.0.0.1:8080/v1/vms
 curl http://127.0.0.1:8080/v1/vms/VM_ID
 ```
 
+Terminate a record by ID:
+
+```sh
+curl --request DELETE http://127.0.0.1:8080/v1/vms/VM_ID
+```
+
+Termination is idempotent. Until process supervision is implemented, this only
+advances the stored lifecycle through `stopping` to `terminated`.
+
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
 graceful shutdown with a five-second deadline.
 

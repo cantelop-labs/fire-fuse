@@ -25,6 +25,10 @@ func (f creatorFunc) List() ([]microvm.Machine, error) {
 	return []microvm.Machine{}, nil
 }
 
+func (f creatorFunc) Terminate(string) (microvm.Machine, error) {
+	return microvm.Machine{}, microvm.ErrNotFound
+}
+
 func TestCreateMachine(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
 	wantMachine := microvm.Machine{

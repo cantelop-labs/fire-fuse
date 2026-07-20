@@ -91,6 +91,26 @@ func getMachine(reader Reader) http.HandlerFunc {
 	}
 }
 
+func terminateMachine(terminator Terminator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine, err := terminator.Terminate(r.PathValue("id"))
+		if errors.Is(err, microvm.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "microVM not found")
+			return
+		}
+		if errors.Is(err, microvm.ErrInvalidTransition) {
+			writeError(w, http.StatusConflict, "invalid_state", "microVM cannot be terminated from its current state")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not terminate microVM")
+			return
+		}
+
+		writeJSON(w, http.StatusOK, newMachineResponse(machine))
+	}
+}
+
 func decodeCreateMachineRequest(w http.ResponseWriter, r *http.Request) (createMachineRequest, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	decoder := json.NewDecoder(r.Body)

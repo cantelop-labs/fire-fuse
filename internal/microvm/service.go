@@ -80,6 +80,44 @@ func (s *Service) List() ([]Machine, error) {
 	return s.store.List()
 }
 
+// Terminate moves a microVM through stopping to terminated.
+//
+// The operation is idempotent. Runtime cleanup will be inserted between these
+// two persisted transitions when a Firecracker supervisor is introduced.
+func (s *Service) Terminate(id string) (Machine, error) {
+	for {
+		machine, err := s.store.Get(id)
+		if err != nil {
+			return Machine{}, fmt.Errorf("retrieve microVM for termination: %w", err)
+		}
+
+		var next State
+		switch machine.State {
+		case StateStarting, StateRunning, StateFailed:
+			next = StateStopping
+		case StateStopping:
+			next = StateTerminated
+		case StateTerminated:
+			return machine, nil
+		default:
+			return Machine{}, fmt.Errorf("%w: cannot terminate from %s", ErrInvalidTransition, machine.State)
+		}
+
+		machine, err = s.store.Transition(id, next, s.now().UTC())
+		if errors.Is(err, ErrInvalidTransition) {
+			// Another request advanced the same machine after our read. Reread
+			// its state and continue from the newer position.
+			continue
+		}
+		if err != nil {
+			return Machine{}, fmt.Errorf("mark microVM %s: %w", next, err)
+		}
+		if machine.State == StateTerminated {
+			return machine, nil
+		}
+	}
+}
+
 func validateCreateSpec(spec CreateSpec) error {
 	if strings.TrimSpace(spec.Profile) == "" {
 		return fmt.Errorf("%w: profile is required", ErrInvalidSpec)

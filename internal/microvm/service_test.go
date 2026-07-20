@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -100,5 +101,119 @@ func TestRandomIDFormat(t *testing.T) {
 	}
 	if len(decoded) != 16 {
 		t.Fatalf("randomID() contains %d random bytes, want 16", len(decoded))
+	}
+}
+
+func TestServiceTerminate(t *testing.T) {
+	store := NewMemoryStore()
+	createdAt := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
+	if err := store.Create(Machine{ID: "vm-test", State: StateRunning, CreatedAt: createdAt, UpdatedAt: createdAt}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	transitionTimes := []time.Time{createdAt.Add(time.Second), createdAt.Add(2 * time.Second)}
+	clockCall := 0
+	service := newService(
+		store,
+		func() time.Time {
+			at := transitionTimes[clockCall]
+			clockCall++
+			return at
+		},
+		func() (string, error) { return "unused", nil },
+	)
+
+	terminated, err := service.Terminate("vm-test")
+	if err != nil {
+		t.Fatalf("Terminate() error = %v", err)
+	}
+	if terminated.State != StateTerminated {
+		t.Errorf("State = %q, want %q", terminated.State, StateTerminated)
+	}
+	if !terminated.UpdatedAt.Equal(transitionTimes[1]) {
+		t.Errorf("UpdatedAt = %s, want %s", terminated.UpdatedAt, transitionTimes[1])
+	}
+
+	again, err := service.Terminate("vm-test")
+	if err != nil {
+		t.Fatalf("second Terminate() error = %v", err)
+	}
+	if again != terminated {
+		t.Errorf("second Terminate() = %#v, want unchanged %#v", again, terminated)
+	}
+	if clockCall != 2 {
+		t.Errorf("clock called %d times, want 2; idempotent termination should not update time", clockCall)
+	}
+}
+
+func TestServiceTerminateResumesStoppingMachine(t *testing.T) {
+	store := NewMemoryStore()
+	if err := store.Create(Machine{ID: "vm-test", State: StateStopping}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	clockCalls := 0
+	service := newService(
+		store,
+		func() time.Time {
+			clockCalls++
+			return time.Now()
+		},
+		func() (string, error) { return "unused", nil },
+	)
+
+	machine, err := service.Terminate("vm-test")
+	if err != nil {
+		t.Fatalf("Terminate() error = %v", err)
+	}
+	if machine.State != StateTerminated {
+		t.Errorf("State = %q, want %q", machine.State, StateTerminated)
+	}
+	if clockCalls != 1 {
+		t.Errorf("clock called %d times, want 1", clockCalls)
+	}
+}
+
+func TestServiceTerminateNotFound(t *testing.T) {
+	service := NewService(NewMemoryStore())
+
+	if _, err := service.Terminate("missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Terminate() error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestServiceTerminateIsConcurrentAndIdempotent(t *testing.T) {
+	store := NewMemoryStore()
+	if err := store.Create(Machine{ID: "vm-test", State: StateRunning}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	service := NewService(store)
+
+	const callers = 20
+	errorsByCaller := make(chan error, callers)
+	var callersReady sync.WaitGroup
+	callersReady.Add(callers)
+	start := make(chan struct{})
+	for range callers {
+		go func() {
+			callersReady.Done()
+			<-start
+			_, err := service.Terminate("vm-test")
+			errorsByCaller <- err
+		}()
+	}
+	callersReady.Wait()
+	close(start)
+
+	for range callers {
+		if err := <-errorsByCaller; err != nil {
+			t.Errorf("concurrent Terminate() error = %v", err)
+		}
+	}
+
+	machine, err := store.Get("vm-test")
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if machine.State != StateTerminated {
+		t.Errorf("State = %q, want %q", machine.State, StateTerminated)
 	}
 }

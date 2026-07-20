@@ -18,10 +18,16 @@ type Reader interface {
 	List() ([]microvm.Machine, error)
 }
 
+// Terminator is the lifecycle behavior needed by the terminate endpoint.
+type Terminator interface {
+	Terminate(id string) (microvm.Machine, error)
+}
+
 // Lifecycle is the complete microVM behavior currently exposed over HTTP.
 type Lifecycle interface {
 	Creator
 	Reader
+	Terminator
 }
 
 // NewHandler builds the HTTP API without starting a network listener.
@@ -31,6 +37,7 @@ func NewHandler(lifecycle Lifecycle) http.Handler {
 	mux.HandleFunc("POST /v1/vms", createMachine(lifecycle))
 	mux.HandleFunc("GET /v1/vms", listMachines(lifecycle))
 	mux.HandleFunc("GET /v1/vms/{id}", getMachine(lifecycle))
+	mux.HandleFunc("DELETE /v1/vms/{id}", terminateMachine(lifecycle))
 
 	return mux
 }
