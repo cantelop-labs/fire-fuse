@@ -67,6 +67,10 @@ Profile names are the only boot-artifact selector exposed to API callers.
 The configuration loader is not wired into the executable yet. It validates
 structure but intentionally does not check host file existence at this stage.
 
+The Firecracker package contains a tested HTTP client pinned to a Unix domain
+socket. It handles JSON requests and bounded API error responses, but typed
+machine-configuration commands have not been added yet.
+
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
 graceful shutdown with a five-second deadline.
 
