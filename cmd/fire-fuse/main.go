@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stepandel/fire-fuse/internal/httpapi"
+	"github.com/stepandel/fire-fuse/internal/microvm"
 )
 
 const shutdownTimeout = 5 * time.Second
@@ -21,9 +22,11 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	store := microvm.NewMemoryStore()
+	lifecycle := microvm.NewService(store)
 	server := &http.Server{
 		Addr:              *listenAddress,
-		Handler:           httpapi.NewHandler(),
+		Handler:           httpapi.NewHandler(lifecycle),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

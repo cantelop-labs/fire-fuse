@@ -27,6 +27,17 @@ whether the HTTP process is alive:
 curl http://127.0.0.1:8080/healthz
 ```
 
+To record a new microVM request:
+
+```sh
+curl --request POST http://127.0.0.1:8080/v1/vms \
+  --header 'Content-Type: application/json' \
+  --data '{"profile":"ubuntu-24","vcpus":1,"memory_mib":256}'
+```
+
+The API returns `202 Accepted` and a record in the `starting` state. At this
+stage that record is held only in memory; no Firecracker process is launched.
+
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
 graceful shutdown with a five-second deadline.
 

@@ -1,12 +1,22 @@
 // Package httpapi exposes fire-fuse's HTTP interface.
 package httpapi
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/stepandel/fire-fuse/internal/microvm"
+)
+
+// Creator is the lifecycle behavior needed by the create endpoint.
+type Creator interface {
+	Create(microvm.CreateSpec) (microvm.Machine, error)
+}
 
 // NewHandler builds the HTTP API without starting a network listener.
-func NewHandler() http.Handler {
+func NewHandler(creator Creator) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health)
+	mux.HandleFunc("POST /v1/vms", createMachine(creator))
 
 	return mux
 }

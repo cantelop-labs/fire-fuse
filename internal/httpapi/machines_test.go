@@ -1,0 +1,125 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stepandel/fire-fuse/internal/microvm"
+)
+
+type creatorFunc func(microvm.CreateSpec) (microvm.Machine, error)
+
+func (f creatorFunc) Create(spec microvm.CreateSpec) (microvm.Machine, error) {
+	return f(spec)
+}
+
+func TestCreateMachine(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
+	wantMachine := microvm.Machine{
+		ID:        "vm-test",
+		Profile:   "ubuntu-24",
+		VCPUs:     2,
+		MemoryMiB: 512,
+		State:     microvm.StateStarting,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	var received microvm.CreateSpec
+	handler := NewHandler(creatorFunc(func(spec microvm.CreateSpec) (microvm.Machine, error) {
+		received = spec
+		return wantMachine, nil
+	}))
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/vms",
+		strings.NewReader(`{"profile":"ubuntu-24","vcpus":2,"memory_mib":512}`),
+	)
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d; body = %s", recorder.Code, http.StatusAccepted, recorder.Body.String())
+	}
+	wantSpec := microvm.CreateSpec{Profile: "ubuntu-24", VCPUs: 2, MemoryMiB: 512}
+	if received != wantSpec {
+		t.Errorf("Create() spec = %#v, want %#v", received, wantSpec)
+	}
+	if got, want := recorder.Header().Get("Content-Type"), "application/json"; got != want {
+		t.Errorf("Content-Type = %q, want %q", got, want)
+	}
+	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) || !strings.Contains(body, `"state":"starting"`) {
+		t.Errorf("body = %s, want machine ID and starting state", body)
+	}
+}
+
+func TestCreateMachineRejectsInvalidJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "malformed", body: `{"profile":`},
+		{name: "unknown field", body: `{"profile":"ubuntu-24","vcpus":1,"memory_mib":128,"cpu":1}`},
+		{name: "multiple values", body: `{}` + `{}`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			called := false
+			handler := NewHandler(creatorFunc(func(spec microvm.CreateSpec) (microvm.Machine, error) {
+				called = true
+				return microvm.Machine{}, nil
+			}))
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/vms", strings.NewReader(test.body))
+
+			handler.ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
+			}
+			if called {
+				t.Error("Create() was called for invalid JSON")
+			}
+		})
+	}
+}
+
+func TestCreateMachineMapsServiceErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "invalid spec", err: microvm.ErrInvalidSpec, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "internal failure", err: errors.New("store unavailable"), wantStatus: http.StatusInternalServerError, wantCode: "internal_error"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := NewHandler(creatorFunc(func(spec microvm.CreateSpec) (microvm.Machine, error) {
+				return microvm.Machine{}, test.err
+			}))
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/v1/vms",
+				strings.NewReader(`{"profile":"ubuntu-24","vcpus":1,"memory_mib":128}`),
+			)
+
+			handler.ServeHTTP(recorder, request)
+
+			if recorder.Code != test.wantStatus {
+				t.Errorf("status = %d, want %d", recorder.Code, test.wantStatus)
+			}
+			if body := recorder.Body.String(); !strings.Contains(body, `"code":"`+test.wantCode+`"`) {
+				t.Errorf("body = %s, want error code %q", body, test.wantCode)
+			}
+		})
+	}
+}
