@@ -61,6 +61,7 @@ func TestTerminateMachineMapsErrors(t *testing.T) {
 	}{
 		{name: "not found", err: microvm.ErrNotFound, wantStatus: http.StatusNotFound, wantCode: "not_found"},
 		{name: "invalid state", err: microvm.ErrInvalidTransition, wantStatus: http.StatusConflict, wantCode: "invalid_state"},
+		{name: "runtime failure", err: microvm.ErrRuntimeUnavailable, wantStatus: http.StatusServiceUnavailable, wantCode: "runtime_unavailable"},
 		{name: "internal failure", err: errors.New("store unavailable"), wantStatus: http.StatusInternalServerError, wantCode: "internal_error"},
 	}
 

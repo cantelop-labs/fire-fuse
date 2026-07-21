@@ -13,7 +13,10 @@ import (
 
 var (
 	ErrInvalidSpec           = errors.New("invalid microVM specification")
+	ErrUnknownProfile        = errors.New("unknown microVM profile")
 	ErrSupervisorUnavailable = errors.New("microVM supervisor is unavailable")
+	ErrRuntimeUnavailable    = errors.New("microVM runtime is unavailable")
+	ErrStateStore            = errors.New("microVM state store failure")
 )
 
 // CreateSpec contains the caller-selected shape of a new microVM.
@@ -76,7 +79,7 @@ func (s *Service) Create(spec CreateSpec) (Machine, error) {
 	}
 
 	if err := s.store.Create(machine); err != nil {
-		return Machine{}, fmt.Errorf("record microVM: %w", err)
+		return Machine{}, wrapStateStoreError("record microVM", err)
 	}
 
 	return machine, nil
@@ -84,6 +87,16 @@ func (s *Service) Create(spec CreateSpec) (Machine, error) {
 
 // CreateAndStart records a microVM and starts its runtime.
 func (s *Service) CreateAndStart(ctx context.Context, spec CreateSpec) (Machine, error) {
+	if err := validateCreateSpec(spec); err != nil {
+		return Machine{}, err
+	}
+	if s.supervisor == nil {
+		return Machine{}, ErrSupervisorUnavailable
+	}
+	if err := s.supervisor.Validate(spec); err != nil {
+		return Machine{}, classifyRuntimeStartError(err)
+	}
+
 	machine, err := s.Create(spec)
 	if err != nil {
 		return Machine{}, err
@@ -120,7 +133,7 @@ func (s *Service) List() ([]Machine, error) {
 func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 	machine, err := s.store.Get(id)
 	if err != nil {
-		return Machine{}, fmt.Errorf("retrieve microVM for start: %w", err)
+		return Machine{}, wrapStateStoreError("retrieve microVM for start", err)
 	}
 	if machine.State == StateRunning {
 		return machine, nil
@@ -133,11 +146,15 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 	}
 
 	if err := s.supervisor.Start(ctx, machine); err != nil {
+		startErr := classifyRuntimeStartError(err)
 		failed, transitionErr := s.store.Transition(id, StateFailed, s.now().UTC())
 		if transitionErr != nil {
-			return Machine{}, errors.Join(fmt.Errorf("start microVM runtime: %w", err), transitionErr)
+			return Machine{}, errors.Join(
+				fmt.Errorf("start microVM runtime: %w", startErr),
+				wrapStateStoreError("mark microVM failed", transitionErr),
+			)
 		}
-		return failed, fmt.Errorf("start microVM runtime: %w", err)
+		return failed, fmt.Errorf("start microVM runtime: %w", startErr)
 	}
 
 	running, err := s.store.Transition(id, StateRunning, s.now().UTC())
@@ -147,7 +164,7 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 
 	cleanupErr := s.supervisor.Stop(ctx, machine)
 	return Machine{}, errors.Join(
-		fmt.Errorf("mark microVM running: %w", err),
+		wrapStateStoreError("mark microVM running", err),
 		wrapCleanupError(cleanupErr),
 	)
 }
@@ -160,7 +177,7 @@ func (s *Service) Terminate(ctx context.Context, id string) (Machine, error) {
 	for {
 		machine, err := s.store.Get(id)
 		if err != nil {
-			return Machine{}, fmt.Errorf("retrieve microVM for termination: %w", err)
+			return Machine{}, wrapStateStoreError("retrieve microVM for termination", err)
 		}
 
 		switch machine.State {
@@ -170,13 +187,16 @@ func (s *Service) Terminate(ctx context.Context, id string) (Machine, error) {
 				continue
 			}
 			if err != nil {
-				return Machine{}, fmt.Errorf("mark microVM %s: %w", StateStopping, err)
+				return Machine{}, wrapStateStoreError("mark microVM stopping", err)
 			}
 			continue
 		case StateStopping:
 			if s.supervisor != nil {
 				if err := s.supervisor.Stop(ctx, machine); err != nil {
-					return machine, fmt.Errorf("stop microVM runtime: %w", err)
+					return machine, errors.Join(
+						ErrRuntimeUnavailable,
+						fmt.Errorf("stop microVM runtime: %w", err),
+					)
 				}
 			}
 
@@ -185,7 +205,7 @@ func (s *Service) Terminate(ctx context.Context, id string) (Machine, error) {
 				continue
 			}
 			if err != nil {
-				return Machine{}, fmt.Errorf("mark microVM %s: %w", StateTerminated, err)
+				return Machine{}, wrapStateStoreError("mark microVM terminated", err)
 			}
 			return machine, nil
 		case StateTerminated:
@@ -200,7 +220,7 @@ func (s *Service) Terminate(ctx context.Context, id string) (Machine, error) {
 func (s *Service) TerminateAll(ctx context.Context) error {
 	machines, err := s.store.List()
 	if err != nil {
-		return fmt.Errorf("list microVMs for termination: %w", err)
+		return wrapStateStoreError("list microVMs for termination", err)
 	}
 
 	errorsByMachine := make(chan error, len(machines))
@@ -249,9 +269,20 @@ func (s *Service) reconcileRuntime(machine Machine) (Machine, error) {
 		return s.store.Get(machine.ID)
 	}
 	if err != nil {
-		return Machine{}, fmt.Errorf("mark exited microVM failed: %w", err)
+		return Machine{}, wrapStateStoreError("mark exited microVM failed", err)
 	}
 	return failed, nil
+}
+
+func classifyRuntimeStartError(err error) error {
+	if errors.Is(err, ErrUnknownProfile) {
+		return err
+	}
+	return errors.Join(ErrRuntimeUnavailable, err)
+}
+
+func wrapStateStoreError(operation string, err error) error {
+	return errors.Join(ErrStateStore, fmt.Errorf("%s: %w", operation, err))
 }
 
 func wrapCleanupError(err error) error {

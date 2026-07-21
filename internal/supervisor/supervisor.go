@@ -103,6 +103,12 @@ func newSupervisor(cfg config.Config, deps dependencies) *Supervisor {
 	}
 }
 
+// Validate checks caller-selected settings before lifecycle state is recorded.
+func (s *Supervisor) Validate(spec microvm.CreateSpec) error {
+	_, err := s.config.GetProfile(spec.Profile)
+	return classifyProfileError(err)
+}
+
 // Start prepares, launches, configures, and registers one Firecracker microVM.
 func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 	slot := s.slotFor(machine.ID)
@@ -121,7 +127,7 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 
 	profile, err := s.config.GetProfile(machine.Profile)
 	if err != nil {
-		return err
+		return classifyProfileError(err)
 	}
 	layout, err := s.deps.newLayout(s.config.RuntimeDir, s.config.FirecrackerBin, machine.ID)
 	if err != nil {
@@ -170,6 +176,13 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 
 	slot.instance = &instance{layout: layout, process: process}
 	return nil
+}
+
+func classifyProfileError(err error) error {
+	if errors.Is(err, config.ErrProfileNotFound) {
+		return errors.Join(microvm.ErrUnknownProfile, err)
+	}
+	return err
 }
 
 // Stop terminates a tracked process and then removes its VM-specific jail.

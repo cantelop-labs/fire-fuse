@@ -50,6 +50,11 @@ The request waits for Firecracker's API socket, configures the guest, and issues
 `running` state. Records are held only in memory and are lost when fire-fuse
 restarts.
 
+Creation errors use stable categories: malformed specifications return
+`invalid_request`, missing profiles return `unknown_profile`, and Firecracker
+startup failures return `runtime_unavailable` with HTTP 503. Internal state-store
+details are never exposed to clients.
+
 Inspect all records or one record by ID:
 
 ```sh
@@ -69,7 +74,8 @@ curl --request DELETE http://127.0.0.1:8080/v1/vms/VM_ID
 
 Termination is idempotent. It records `stopping`, stops the supervised process,
 removes the VM-specific jail, and then records `terminated`. A cleanup failure
-leaves the record in `stopping` so another DELETE can retry it.
+returns `runtime_unavailable` with HTTP 503 and leaves the record in `stopping`
+so another DELETE can retry it.
 
 ## Host configuration
 

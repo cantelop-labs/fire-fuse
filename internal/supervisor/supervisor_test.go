@@ -238,6 +238,24 @@ func TestSupervisorStartDoesNotCleanupFailedPreparation(t *testing.T) {
 	}
 }
 
+func TestSupervisorClassifiesUnknownProfile(t *testing.T) {
+	machine := testMachine()
+	machine.Profile = "missing"
+	supervisor := newSupervisor(testConfig(), dependencies{})
+
+	validateErr := supervisor.Validate(microvm.CreateSpec{Profile: machine.Profile})
+	if !errors.Is(validateErr, microvm.ErrUnknownProfile) {
+		t.Fatalf("Validate() error = %v, want microvm.ErrUnknownProfile", validateErr)
+	}
+	err := supervisor.Start(context.Background(), machine)
+	if !errors.Is(err, microvm.ErrUnknownProfile) {
+		t.Fatalf("Start() error = %v, want microvm.ErrUnknownProfile", err)
+	}
+	if !errors.Is(err, config.ErrProfileNotFound) {
+		t.Errorf("Start() error = %v, want config.ErrProfileNotFound cause", err)
+	}
+}
+
 func TestSupervisorStartRejectsProcessThatExitsDuringBoot(t *testing.T) {
 	process := newFakeProcess()
 	cleaned := 0

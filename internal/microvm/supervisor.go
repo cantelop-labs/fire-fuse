@@ -7,6 +7,7 @@ import "context"
 // Implementations must make Start and Stop idempotent for a given Machine.ID.
 // This lets the lifecycle service safely retry after an ambiguous failure.
 type Supervisor interface {
+	Validate(CreateSpec) error
 	Start(context.Context, Machine) error
 	Stop(context.Context, Machine) error
 	IsRunning(id string) bool

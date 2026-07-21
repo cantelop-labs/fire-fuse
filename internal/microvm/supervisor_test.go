@@ -8,9 +8,17 @@ import (
 )
 
 type fakeSupervisor struct {
+	validate  func(CreateSpec) error
 	start     func(context.Context, Machine) error
 	stop      func(context.Context, Machine) error
 	isRunning func(string) bool
+}
+
+func (s fakeSupervisor) Validate(spec CreateSpec) error {
+	if s.validate == nil {
+		return nil
+	}
+	return s.validate(spec)
 }
 
 type failRunningStore struct {
@@ -113,6 +121,43 @@ func TestServiceCreateAndStart(t *testing.T) {
 	}
 	if stored != machine {
 		t.Errorf("stored machine = %#v, want %#v", stored, machine)
+	}
+}
+
+func TestServiceCreateAndStartRejectsUnknownProfileBeforeRecording(t *testing.T) {
+	store := NewMemoryStore()
+	supervisor := fakeSupervisor{
+		validate: func(CreateSpec) error { return ErrUnknownProfile },
+		start: func(context.Context, Machine) error {
+			t.Fatal("Start() called for an unknown profile")
+			return nil
+		},
+		stop: func(context.Context, Machine) error { return nil },
+	}
+	service := newService(
+		store,
+		supervisor,
+		time.Now,
+		func() (string, error) {
+			t.Fatal("ID generated for an unknown profile")
+			return "", nil
+		},
+	)
+
+	_, err := service.CreateAndStart(context.Background(), CreateSpec{
+		Profile:   "missing",
+		VCPUs:     1,
+		MemoryMiB: 128,
+	})
+	if !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("CreateAndStart() error = %v, want ErrUnknownProfile", err)
+	}
+	machines, listErr := store.List()
+	if listErr != nil {
+		t.Fatalf("List() error = %v", listErr)
+	}
+	if len(machines) != 0 {
+		t.Errorf("stored machines = %v, want none", machines)
 	}
 }
 
@@ -246,6 +291,9 @@ func TestServiceTerminateRetriesRuntimeCleanup(t *testing.T) {
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("first Terminate() error = %v, want cleanup error", err)
 	}
+	if !errors.Is(err, ErrRuntimeUnavailable) {
+		t.Errorf("first Terminate() error = %v, want ErrRuntimeUnavailable", err)
+	}
 	if stopping.State != StateStopping {
 		t.Errorf("first State = %q, want %q", stopping.State, StateStopping)
 	}
@@ -371,6 +419,9 @@ func TestServiceStartMarksRuntimeFailure(t *testing.T) {
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want runtime error", err)
 	}
+	if !errors.Is(err, ErrRuntimeUnavailable) {
+		t.Errorf("Start() error = %v, want ErrRuntimeUnavailable", err)
+	}
 	if failed.State != StateFailed {
 		t.Errorf("State = %q, want %q", failed.State, StateFailed)
 	}
@@ -380,6 +431,30 @@ func TestServiceStartMarksRuntimeFailure(t *testing.T) {
 	}
 	if stored.State != StateFailed {
 		t.Errorf("stored State = %q, want %q", stored.State, StateFailed)
+	}
+}
+
+func TestServiceStartPreservesUnknownProfileCategory(t *testing.T) {
+	store := NewMemoryStore()
+	starting := Machine{ID: "vm-test", State: StateStarting}
+	if err := store.Create(starting); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error { return ErrUnknownProfile },
+		stop:  func(context.Context, Machine) error { return nil },
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+
+	failed, err := service.Start(context.Background(), starting.ID)
+	if !errors.Is(err, ErrUnknownProfile) {
+		t.Fatalf("Start() error = %v, want ErrUnknownProfile", err)
+	}
+	if errors.Is(err, ErrRuntimeUnavailable) {
+		t.Errorf("Start() error = %v, unknown profile must not be a runtime outage", err)
+	}
+	if failed.State != StateFailed {
+		t.Errorf("State = %q, want %q", failed.State, StateFailed)
 	}
 }
 
@@ -407,6 +482,9 @@ func TestServiceStartCleansUpAfterStateFailure(t *testing.T) {
 	_, err := service.Start(context.Background(), starting.ID)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want state error", err)
+	}
+	if !errors.Is(err, ErrStateStore) {
+		t.Errorf("Start() error = %v, want ErrStateStore", err)
 	}
 	if !stopCalled {
 		t.Error("Stop() was not called after the running transition failed")

@@ -46,8 +46,20 @@ func createMachine(creator Creator) http.HandlerFunc {
 			VCPUs:     request.VCPUs,
 			MemoryMiB: request.MemoryMiB,
 		})
+		if errors.Is(err, microvm.ErrStateStore) {
+			writeError(w, http.StatusInternalServerError, "internal_error", "could not persist microVM state")
+			return
+		}
 		if errors.Is(err, microvm.ErrInvalidSpec) {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if errors.Is(err, microvm.ErrUnknownProfile) {
+			writeError(w, http.StatusBadRequest, "unknown_profile", "requested microVM profile does not exist")
+			return
+		}
+		if errors.Is(err, microvm.ErrRuntimeUnavailable) || errors.Is(err, microvm.ErrSupervisorUnavailable) {
+			writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "microVM runtime could not be started")
 			return
 		}
 		if err != nil {
@@ -100,6 +112,10 @@ func terminateMachine(terminator Terminator) http.HandlerFunc {
 		}
 		if errors.Is(err, microvm.ErrInvalidTransition) {
 			writeError(w, http.StatusConflict, "invalid_state", "microVM cannot be terminated from its current state")
+			return
+		}
+		if errors.Is(err, microvm.ErrRuntimeUnavailable) {
+			writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "microVM runtime could not be stopped")
 			return
 		}
 		if err != nil {
