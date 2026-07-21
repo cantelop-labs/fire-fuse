@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,10 +65,18 @@ func TAPName(vmID string) (string, error) {
 	return name, nil
 }
 
-// Create creates an owned TAP device and brings its link up.
-func (m *TAPManager) Create(ctx context.Context, vmID string, uid, gid int) (string, error) {
+// Create creates an owned TAP device, assigns its host address, and brings it up.
+func (m *TAPManager) Create(
+	ctx context.Context,
+	vmID string,
+	hostAddress netip.Prefix,
+	uid, gid int,
+) (string, error) {
 	name, err := TAPName(vmID)
 	if err != nil {
+		return "", err
+	}
+	if err := validateHostAddress(hostAddress); err != nil {
 		return "", err
 	}
 	if uid < 1 || gid < 1 {
@@ -82,14 +91,11 @@ func (m *TAPManager) Create(ctx context.Context, vmID string, uid, gid int) (str
 	); err != nil {
 		return "", fmt.Errorf("create TAP %s: %w", name, err)
 	}
+	if err := m.run(ctx, m.ipBin, "addr", "add", hostAddress.String(), "dev", name); err != nil {
+		return "", m.rollbackCreate(ctx, vmID, fmt.Errorf("assign address to TAP %s: %w", name, err))
+	}
 	if err := m.run(ctx, m.ipBin, "link", "set", "dev", name, "up"); err != nil {
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tapRollbackTimeout)
-		defer cancel()
-		cleanupErr := m.Delete(rollbackCtx, vmID)
-		return "", errors.Join(
-			fmt.Errorf("bring TAP %s up: %w", name, err),
-			wrapCleanupError(cleanupErr),
-		)
+		return "", m.rollbackCreate(ctx, vmID, fmt.Errorf("bring TAP %s up: %w", name, err))
 	}
 	return name, nil
 }
@@ -127,6 +133,25 @@ func runCommand(ctx context.Context, name string, args ...string) error {
 		return wrapped
 	}
 	return nil
+}
+
+func validateHostAddress(address netip.Prefix) error {
+	if !address.IsValid() || !address.Addr().Is4() || address.Bits() != microVMSubnetBits {
+		return fmt.Errorf("%w: TAP host address must be an IPv4 /30", ErrInvalidTAPConfig)
+	}
+	if !address.Addr().IsPrivate() {
+		return fmt.Errorf("%w: TAP host address must be private", ErrInvalidTAPConfig)
+	}
+	if address.Addr() != address.Masked().Addr().Next() {
+		return fmt.Errorf("%w: TAP host address must be the first usable subnet address", ErrInvalidTAPConfig)
+	}
+	return nil
+}
+
+func (m *TAPManager) rollbackCreate(ctx context.Context, vmID string, cause error) error {
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tapRollbackTimeout)
+	defer cancel()
+	return errors.Join(cause, wrapCleanupError(m.Delete(rollbackCtx, vmID)))
 }
 
 func wrapCleanupError(err error) error {

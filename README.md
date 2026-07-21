@@ -122,7 +122,8 @@ The service does not configure host networking yet.
 
 The networking package now defines a tested TAP lifecycle boundary. It derives
 15-byte-safe interface names from VM IDs, assigns the configured jail identity,
-brings links up, rolls back partial creation, and treats missing-device deletion
-as success. It also reserves collision-free /30 subnets from a private IPv4 pool,
-giving each active VM stable host, guest, and locally administered MAC addresses.
-The supervisor does not connect these pieces to Firecracker boot yet.
+assigns the host-side /30 address, brings links up, rolls back partial creation,
+and treats missing-device deletion as success. It also reserves collision-free
+/30 subnets from a private IPv4 pool, giving each active VM stable host, guest,
+and locally administered MAC addresses. The supervisor does not connect these
+pieces to Firecracker boot yet.

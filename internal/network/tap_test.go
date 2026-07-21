@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestTAPManagerCreateAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
 	}
-	name, err := manager.Create(context.Background(), "vm-test", 1000, 1001)
+	name, err := manager.Create(context.Background(), "vm-test", testHostAddress(), 1000, 1001)
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -77,6 +78,7 @@ func TestTAPManagerCreateAndDelete(t *testing.T) {
 			name: "/usr/sbin/ip",
 			args: []string{"tuntap", "add", "dev", name, "mode", "tap", "user", "1000", "group", "1001"},
 		},
+		{name: "/usr/sbin/ip", args: []string{"addr", "add", "172.16.0.1/30", "dev", name}},
 		{name: "/usr/sbin/ip", args: []string{"link", "set", "dev", name, "up"}},
 		{name: "/usr/sbin/ip", args: []string{"link", "delete", "dev", name}},
 	}
@@ -85,19 +87,36 @@ func TestTAPManagerCreateAndDelete(t *testing.T) {
 	}
 }
 
-func TestTAPManagerRollsBackFailedLinkSetup(t *testing.T) {
-	linkErr := errors.New("link setup failed")
-	runner := &scriptedRunner{errors: []error{nil, linkErr, nil}}
+func TestTAPManagerRollsBackFailedAddressSetup(t *testing.T) {
+	addressErr := errors.New("address setup failed")
+	runner := &scriptedRunner{errors: []error{nil, addressErr, nil}}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
 	}
 
-	_, err = manager.Create(context.Background(), "vm-test", 1000, 1000)
+	_, err = manager.Create(context.Background(), "vm-test", testHostAddress(), 1000, 1000)
+	if !errors.Is(err, addressErr) {
+		t.Fatalf("Create() error = %v, want address error", err)
+	}
+	if len(runner.calls) != 3 || runner.calls[2].args[1] != "delete" {
+		t.Errorf("rollback commands = %#v, want link delete", runner.calls)
+	}
+}
+
+func TestTAPManagerRollsBackFailedLinkSetup(t *testing.T) {
+	linkErr := errors.New("link setup failed")
+	runner := &scriptedRunner{errors: []error{nil, nil, linkErr, nil}}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+
+	_, err = manager.Create(context.Background(), "vm-test", testHostAddress(), 1000, 1000)
 	if !errors.Is(err, linkErr) {
 		t.Fatalf("Create() error = %v, want link error", err)
 	}
-	if len(runner.calls) != 3 || runner.calls[2].args[1] != "delete" {
+	if len(runner.calls) != 4 || runner.calls[3].args[1] != "delete" {
 		t.Errorf("rollback commands = %#v, want link delete", runner.calls)
 	}
 }
@@ -105,13 +124,13 @@ func TestTAPManagerRollsBackFailedLinkSetup(t *testing.T) {
 func TestTAPManagerReportsRollbackFailure(t *testing.T) {
 	linkErr := errors.New("link setup failed")
 	cleanupErr := errors.New("delete failed")
-	runner := &scriptedRunner{errors: []error{nil, linkErr, cleanupErr}}
+	runner := &scriptedRunner{errors: []error{nil, nil, linkErr, cleanupErr}}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
 	}
 
-	_, err = manager.Create(context.Background(), "vm-test", 1000, 1000)
+	_, err = manager.Create(context.Background(), "vm-test", testHostAddress(), 1000, 1000)
 	if !errors.Is(err, linkErr) || !errors.Is(err, cleanupErr) {
 		t.Fatalf("Create() error = %v, want link and cleanup errors", err)
 	}
@@ -126,9 +145,11 @@ func TestTAPManagerRollbackSurvivesRequestCancellation(t *testing.T) {
 		case 1:
 			return nil
 		case 2:
+			return nil
+		case 3:
 			cancel()
 			return context.Canceled
-		case 3:
+		case 4:
 			if err := commandCtx.Err(); err != nil {
 				t.Errorf("rollback context error = %v, want active cleanup context", err)
 			}
@@ -143,11 +164,11 @@ func TestTAPManagerRollbackSurvivesRequestCancellation(t *testing.T) {
 		t.Fatalf("newTAPManager() error = %v", err)
 	}
 
-	if _, err := manager.Create(ctx, "vm-test", 1000, 1000); !errors.Is(err, context.Canceled) {
+	if _, err := manager.Create(ctx, "vm-test", testHostAddress(), 1000, 1000); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Create() error = %v, want context.Canceled", err)
 	}
-	if calls != 3 {
-		t.Errorf("command calls = %d, want 3", calls)
+	if calls != 4 {
+		t.Errorf("command calls = %d, want 4", calls)
 	}
 }
 
@@ -171,8 +192,31 @@ func TestTAPManagerValidatesConfigurationAndOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
 	}
-	if _, err := manager.Create(context.Background(), "vm-test", 0, 1000); !errors.Is(err, ErrInvalidTAPConfig) {
+	if _, err := manager.Create(context.Background(), "vm-test", testHostAddress(), 0, 1000); !errors.Is(err, ErrInvalidTAPConfig) {
 		t.Fatalf("Create() error = %v, want ErrInvalidTAPConfig", err)
+	}
+}
+
+func TestTAPManagerValidatesHostAddressBeforeCreatingDevice(t *testing.T) {
+	runner := &scriptedRunner{}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+
+	for _, address := range []netip.Prefix{
+		{},
+		netip.MustParsePrefix("172.16.0.0/30"),
+		netip.MustParsePrefix("172.16.0.1/24"),
+		netip.MustParsePrefix("203.0.113.1/30"),
+		netip.MustParsePrefix("fd00::1/126"),
+	} {
+		if _, err := manager.Create(context.Background(), "vm-test", address, 1000, 1000); !errors.Is(err, ErrInvalidTAPConfig) {
+			t.Errorf("Create(hostAddress=%s) error = %v, want ErrInvalidTAPConfig", address, err)
+		}
+	}
+	if len(runner.calls) != 0 {
+		t.Errorf("commands = %#v, want none", runner.calls)
 	}
 }
 
@@ -186,4 +230,8 @@ func TestRunCommandClassifiesMissingDevice(t *testing.T) {
 	if !errors.Is(err, ErrTAPNotFound) {
 		t.Fatalf("runCommand() error = %v, want ErrTAPNotFound", err)
 	}
+}
+
+func testHostAddress() netip.Prefix {
+	return netip.MustParsePrefix("172.16.0.1/30")
 }
