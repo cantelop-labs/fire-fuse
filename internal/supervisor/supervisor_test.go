@@ -84,7 +84,7 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	var cleaned int
 	var launched int
 	var clientSocket string
-	var allocated, tapCreated, tapDeleted, released int
+	var allocated, tapCreated, forwardingApplied, forwardingRemoved, tapDeleted, released int
 	supervisor := newSupervisor(cfg, dependencies{
 		newLayout: firecracker.NewJailLayout,
 		prepare: func(layout firecracker.JailLayout, kernel, rootfs string, uid, gid int) error {
@@ -130,6 +130,17 @@ func TestSupervisorStartAndStop(t *testing.T) {
 			},
 			deleteTAP: func(_ context.Context, vmID string) error {
 				tapDeleted++
+				return nil
+			},
+			applyForwarding: func(_ context.Context, tapName string, allocation network.Allocation) error {
+				forwardingApplied++
+				if tapName != "ff0123456789abc" || !reflect.DeepEqual(allocation, testAllocation()) {
+					t.Errorf("apply forwarding input = %q/%#v", tapName, allocation)
+				}
+				return nil
+			},
+			removeForwarding: func(_ context.Context, tapName string, allocation network.Allocation) error {
+				forwardingRemoved++
 				return nil
 			},
 		},
@@ -185,10 +196,11 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if err := supervisor.Stop(context.Background(), machine); err != nil {
 		t.Fatalf("Stop() error = %v", err)
 	}
-	if process.stopCalls != 1 || cleaned != 1 || allocated != 1 || tapCreated != 1 || tapDeleted != 1 || released != 1 {
+	if process.stopCalls != 1 || cleaned != 1 || allocated != 1 || tapCreated != 1 ||
+		forwardingApplied != 1 || forwardingRemoved != 1 || tapDeleted != 1 || released != 1 {
 		t.Errorf(
-			"lifecycle counts: stop=%d jail=%d allocate=%d createTAP=%d deleteTAP=%d release=%d, want all 1",
-			process.stopCalls, cleaned, allocated, tapCreated, tapDeleted, released,
+			"lifecycle counts: stop=%d jail=%d allocate=%d createTAP=%d applyForwarding=%d removeForwarding=%d deleteTAP=%d release=%d, want all 1",
+			process.stopCalls, cleaned, allocated, tapCreated, forwardingApplied, forwardingRemoved, tapDeleted, released,
 		)
 	}
 	if supervisor.IsRunning(machine.ID) {
@@ -202,7 +214,7 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if err := supervisor.Stop(context.Background(), machine); err != nil {
 		t.Fatalf("second Stop() error = %v", err)
 	}
-	if process.stopCalls != 1 || cleaned != 1 || tapDeleted != 1 || released != 1 {
+	if process.stopCalls != 1 || cleaned != 1 || forwardingRemoved != 1 || tapDeleted != 1 || released != 1 {
 		t.Errorf("idempotent Stop changed lifecycle counts")
 	}
 }
@@ -281,6 +293,11 @@ func TestSupervisorStartRollsBackBootFailure(t *testing.T) {
 				operations = append(operations, "delete TAP")
 				return nil
 			},
+			applyForwarding: func(context.Context, string, network.Allocation) error { return nil },
+			removeForwarding: func(context.Context, string, network.Allocation) error {
+				operations = append(operations, "remove forwarding")
+				return nil
+			},
 		},
 	})
 
@@ -288,7 +305,7 @@ func TestSupervisorStartRollsBackBootFailure(t *testing.T) {
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want boot error", err)
 	}
-	wantOperations := []string{"stop process", "delete TAP", "release address", "delete jail"}
+	wantOperations := []string{"stop process", "remove forwarding", "delete TAP", "release address", "delete jail"}
 	if !reflect.DeepEqual(operations, wantOperations) {
 		t.Errorf("rollback operations = %#v, want %#v", operations, wantOperations)
 	}
@@ -327,6 +344,8 @@ func TestSupervisorStartRollsBackTAPCreationFailure(t *testing.T) {
 				operations = append(operations, "retry TAP deletion")
 				return nil
 			},
+			applyForwarding:  func(context.Context, string, network.Allocation) error { return nil },
+			removeForwarding: func(context.Context, string, network.Allocation) error { return nil },
 		},
 	})
 
@@ -337,6 +356,105 @@ func TestSupervisorStartRollsBackTAPCreationFailure(t *testing.T) {
 	wantOperations := []string{"retry TAP deletion", "release address", "delete jail"}
 	if !reflect.DeepEqual(operations, wantOperations) {
 		t.Errorf("rollback operations = %#v, want %#v", operations, wantOperations)
+	}
+}
+
+func TestSupervisorStartRollsBackForwardingFailure(t *testing.T) {
+	wantErr := errors.New("forwarding setup failed")
+	var operations []string
+	supervisor := newSupervisor(testConfig(), dependencies{
+		newLayout: firecracker.NewJailLayout,
+		prepare:   func(firecracker.JailLayout, string, string, int, int) error { return nil },
+		cleanup: func(firecracker.JailLayout) error {
+			operations = append(operations, "delete jail")
+			return nil
+		},
+		launch: func(context.Context, firecracker.JailLayout) (managedProcess, error) {
+			t.Fatal("launch called after forwarding setup failed")
+			return nil, nil
+		},
+		newClient: func(string) (bootClient, error) { return nil, nil },
+		network: &networkDependencies{
+			allocate: func(string) (network.Allocation, error) { return testAllocation(), nil },
+			release: func(string) error {
+				operations = append(operations, "release address")
+				return nil
+			},
+			createTAP: func(context.Context, string, network.Allocation, int, int) (string, error) {
+				return "ff0123456789abc", nil
+			},
+			deleteTAP: func(context.Context, string) error {
+				operations = append(operations, "delete TAP")
+				return nil
+			},
+			applyForwarding: func(context.Context, string, network.Allocation) error { return wantErr },
+			removeForwarding: func(context.Context, string, network.Allocation) error {
+				operations = append(operations, "retry forwarding removal")
+				return nil
+			},
+		},
+	})
+
+	err := supervisor.Start(context.Background(), testMachine())
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Start() error = %v, want forwarding setup error", err)
+	}
+	wantOperations := []string{"retry forwarding removal", "delete TAP", "release address", "delete jail"}
+	if !reflect.DeepEqual(operations, wantOperations) {
+		t.Errorf("rollback operations = %#v, want %#v", operations, wantOperations)
+	}
+}
+
+func TestSupervisorDoesNotDeleteTAPUntilForwardingIsRemoved(t *testing.T) {
+	removeErr := errors.New("firewall busy")
+	process := newFakeProcess()
+	removeCalls := 0
+	deleteCalls := 0
+	releaseCalls := 0
+	supervisor := newSupervisor(testConfig(), dependencies{
+		newLayout: firecracker.NewJailLayout,
+		prepare:   func(firecracker.JailLayout, string, string, int, int) error { return nil },
+		cleanup:   func(firecracker.JailLayout) error { return nil },
+		launch:    func(context.Context, firecracker.JailLayout) (managedProcess, error) { return process, nil },
+		newClient: func(string) (bootClient, error) { return &fakeBootClient{}, nil },
+		network: &networkDependencies{
+			allocate: func(string) (network.Allocation, error) { return testAllocation(), nil },
+			release: func(string) error {
+				releaseCalls++
+				return nil
+			},
+			createTAP: func(context.Context, string, network.Allocation, int, int) (string, error) {
+				return "ff0123456789abc", nil
+			},
+			deleteTAP: func(context.Context, string) error {
+				deleteCalls++
+				return nil
+			},
+			applyForwarding: func(context.Context, string, network.Allocation) error { return nil },
+			removeForwarding: func(context.Context, string, network.Allocation) error {
+				removeCalls++
+				if removeCalls == 1 {
+					return removeErr
+				}
+				return nil
+			},
+		},
+	})
+	if err := supervisor.Start(context.Background(), testMachine()); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	if err := supervisor.Stop(context.Background(), testMachine()); !errors.Is(err, removeErr) {
+		t.Fatalf("first Stop() error = %v, want forwarding removal error", err)
+	}
+	if deleteCalls != 0 || releaseCalls != 0 {
+		t.Fatalf("delete/release calls = %d/%d while rules remain, want 0/0", deleteCalls, releaseCalls)
+	}
+	if err := supervisor.Stop(context.Background(), testMachine()); err != nil {
+		t.Fatalf("second Stop() error = %v", err)
+	}
+	if removeCalls != 2 || deleteCalls != 1 || releaseCalls != 1 {
+		t.Errorf("remove/delete/release calls = %d/%d/%d, want 2/1/1", removeCalls, deleteCalls, releaseCalls)
 	}
 }
 
@@ -367,6 +485,8 @@ func TestSupervisorDoesNotReleaseAddressUntilTAPIsDeleted(t *testing.T) {
 				}
 				return nil
 			},
+			applyForwarding:  func(context.Context, string, network.Allocation) error { return nil },
+			removeForwarding: func(context.Context, string, network.Allocation) error { return nil },
 		},
 	})
 	if err := supervisor.Start(context.Background(), testMachine()); err != nil {

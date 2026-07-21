@@ -129,10 +129,9 @@ and treats missing-device deletion as success. It also reserves collision-free
 and locally administered MAC addresses.
 
 The supervisor now reserves an address, creates the TAP, and attaches it to
-Firecracker before boot. Termination and failed starts delete the TAP before
-releasing its address and jail. It appends a static Linux `ip=` argument so a
-kernel built with IP autoconfiguration support assigns the guest address and
-uses the host TAP address as its gateway. Host forwarding and NAT are not
-connected to the VM lifecycle yet. The networking package now has a transactional
-iptables boundary that can add outbound, established-return, and masquerade rules
-for one guest, then remove those exact rules in reverse order.
+Firecracker before boot. It also installs outbound, established-return, and
+masquerade rules for that guest. Termination and failed starts remove firewall
+rules before deleting the TAP, releasing its address, and deleting its jail. It
+appends a static Linux `ip=` argument so a kernel built with IP autoconfiguration
+support assigns the guest address and uses the host TAP address as its gateway.
+The host must still have IPv4 forwarding enabled.

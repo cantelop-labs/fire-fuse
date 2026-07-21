@@ -48,15 +48,20 @@ type dependencies struct {
 }
 
 type networkDependencies struct {
-	allocate  func(string) (network.Allocation, error)
-	release   func(string) error
-	createTAP func(context.Context, string, network.Allocation, int, int) (string, error)
-	deleteTAP func(context.Context, string) error
+	allocate         func(string) (network.Allocation, error)
+	release          func(string) error
+	createTAP        func(context.Context, string, network.Allocation, int, int) (string, error)
+	deleteTAP        func(context.Context, string) error
+	applyForwarding  func(context.Context, string, network.Allocation) error
+	removeForwarding func(context.Context, string, network.Allocation) error
 }
 
 type instanceNetwork struct {
 	addressAllocated bool
 	tapOwned         bool
+	forwardingOwned  bool
+	tapName          string
+	allocation       network.Allocation
 }
 
 type instance struct {
@@ -105,6 +110,10 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 	if err != nil {
 		return nil, err
 	}
+	forwardingManager, err := network.NewForwardingManager(cfg.Network.IPTablesBin)
+	if err != nil {
+		return nil, err
+	}
 
 	return newSupervisor(cfg, dependencies{
 		newLayout: firecracker.NewJailLayout,
@@ -127,7 +136,9 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 				hostAddress := netip.PrefixFrom(allocation.HostIP, allocation.Subnet.Bits())
 				return tapManager.Create(ctx, vmID, hostAddress, uid, gid)
 			},
-			deleteTAP: tapManager.Delete,
+			deleteTAP:        tapManager.Delete,
+			applyForwarding:  forwardingManager.Apply,
+			removeForwarding: forwardingManager.Remove,
 		},
 	}), nil
 }
@@ -188,7 +199,10 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 		if err != nil {
 			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("allocate network addresses: %w", err))
 		}
-		owned.network = &instanceNetwork{addressAllocated: true}
+		owned.network = &instanceNetwork{
+			addressAllocated: true,
+			allocation:       allocation,
+		}
 		kernelIPArgument, err := network.KernelIPArgument(allocation, guestInterfaceID)
 		if err != nil {
 			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("build guest network boot argument: %w", err))
@@ -204,6 +218,11 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 		)
 		if err != nil {
 			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("create TAP device: %w", err))
+		}
+		owned.network.tapName = tapName
+		owned.network.forwardingOwned = true
+		if err := s.deps.network.applyForwarding(ctx, tapName, allocation); err != nil {
+			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("apply network forwarding: %w", err))
 		}
 		networkInterface = &firecracker.NetworkInterface{
 			InterfaceID:    guestInterfaceID,
@@ -382,17 +401,25 @@ func (s *Supervisor) cleanupInstance(ctx context.Context, vmID string, owned *in
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackStopTimeout)
 	defer cancel()
 
-	var tapErr, releaseErr error
+	var forwardingErr, tapErr, releaseErr error
 	if owned.network != nil && s.deps.network != nil {
-		if owned.network.tapOwned {
+		if owned.network.forwardingOwned {
+			forwardingErr = s.deps.network.removeForwarding(
+				cleanupCtx,
+				owned.network.tapName,
+				owned.network.allocation,
+			)
+		}
+		if owned.network.tapOwned && forwardingErr == nil {
 			tapErr = s.deps.network.deleteTAP(cleanupCtx, vmID)
 		}
-		if owned.network.addressAllocated && tapErr == nil {
+		if owned.network.addressAllocated && forwardingErr == nil && tapErr == nil {
 			releaseErr = s.deps.network.release(vmID)
 		}
 	}
 	jailErr := s.deps.cleanup(owned.layout)
 	return errors.Join(
+		wrapRemoveForwardingError(forwardingErr),
 		wrapDeleteTAPError(tapErr),
 		wrapReleaseAddressError(releaseErr),
 		wrapCleanupError(jailErr),
@@ -446,4 +473,11 @@ func wrapReleaseAddressError(err error) error {
 		return nil
 	}
 	return fmt.Errorf("release network addresses: %w", err)
+}
+
+func wrapRemoveForwardingError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("remove network forwarding: %w", err)
 }
