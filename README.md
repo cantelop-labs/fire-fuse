@@ -129,5 +129,7 @@ and locally administered MAC addresses.
 
 The supervisor now reserves an address, creates the TAP, and attaches it to
 Firecracker before boot. Termination and failed starts delete the TAP before
-releasing its address and jail. Guest IP configuration and host forwarding or
-NAT are not implemented yet.
+releasing its address and jail. It appends a static Linux `ip=` argument so a
+kernel built with IP autoconfiguration support assigns the guest address and
+uses the host TAP address as its gateway. Host forwarding and NAT are not
+implemented yet.

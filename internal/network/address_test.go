@@ -207,3 +207,48 @@ func TestAllocationValues(t *testing.T) {
 		t.Errorf("allocation = %#v, want %#v", allocation, want)
 	}
 }
+
+func TestKernelIPArgument(t *testing.T) {
+	argument, err := KernelIPArgument(Allocation{
+		Subnet:  netip.MustParsePrefix("172.16.4.8/30"),
+		HostIP:  netip.MustParseAddr("172.16.4.9"),
+		GuestIP: netip.MustParseAddr("172.16.4.10"),
+	}, "eth0")
+	if err != nil {
+		t.Fatalf("KernelIPArgument() error = %v", err)
+	}
+	want := "ip=172.16.4.10::172.16.4.9:255.255.255.252::eth0:off"
+	if argument != want {
+		t.Errorf("KernelIPArgument() = %q, want %q", argument, want)
+	}
+}
+
+func TestKernelIPArgumentRejectsInvalidInput(t *testing.T) {
+	valid := Allocation{
+		Subnet:  netip.MustParsePrefix("172.16.4.8/30"),
+		HostIP:  netip.MustParseAddr("172.16.4.9"),
+		GuestIP: netip.MustParseAddr("172.16.4.10"),
+	}
+	tests := []struct {
+		name       string
+		allocation Allocation
+		deviceName string
+	}{
+		{name: "missing subnet", allocation: Allocation{}, deviceName: "eth0"},
+		{name: "public subnet", allocation: Allocation{
+			Subnet:  netip.MustParsePrefix("203.0.113.0/30"),
+			HostIP:  netip.MustParseAddr("203.0.113.1"),
+			GuestIP: netip.MustParseAddr("203.0.113.2"),
+		}, deviceName: "eth0"},
+		{name: "wrong host", allocation: Allocation{Subnet: valid.Subnet, HostIP: valid.GuestIP, GuestIP: valid.GuestIP}, deviceName: "eth0"},
+		{name: "wrong guest", allocation: Allocation{Subnet: valid.Subnet, HostIP: valid.HostIP, GuestIP: valid.HostIP}, deviceName: "eth0"},
+		{name: "invalid device", allocation: valid, deviceName: "eth/0"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := KernelIPArgument(test.allocation, test.deviceName); !errors.Is(err, ErrInvalidAllocation) {
+				t.Fatalf("KernelIPArgument() error = %v, want ErrInvalidAllocation", err)
+			}
+		})
+	}
+}

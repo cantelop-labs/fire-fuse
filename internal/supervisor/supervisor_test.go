@@ -149,7 +149,8 @@ func TestSupervisorStartAndStop(t *testing.T) {
 		MemoryMiB:       512,
 		KernelImagePath: "/vmlinux",
 		RootFSPath:      "/rootfs.ext4",
-		BootArgs:        "console=ttyS0 reboot=k panic=1",
+		BootArgs: "console=ttyS0 reboot=k panic=1 " +
+			"ip=172.16.0.2::172.16.0.1:255.255.255.252::eth0:off",
 		NetworkInterface: &firecracker.NetworkInterface{
 			InterfaceID:    "eth0",
 			GuestMAC:       "02:fc:ac:10:00:02",

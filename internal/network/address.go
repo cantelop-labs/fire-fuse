@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"sync"
 )
 
@@ -14,6 +15,8 @@ const microVMSubnetBits = 30
 var (
 	ErrInvalidAddressPool   = errors.New("invalid microVM address pool")
 	ErrAddressPoolExhausted = errors.New("microVM address pool exhausted")
+	ErrInvalidAllocation    = errors.New("invalid microVM network allocation")
+	guestDeviceNamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$`)
 )
 
 // Allocation assigns one private /30 subnet to a microVM. The first usable
@@ -23,6 +26,33 @@ type Allocation struct {
 	HostIP   netip.Addr
 	GuestIP  netip.Addr
 	GuestMAC string
+}
+
+// KernelIPArgument returns Linux's static IPv4 boot parameter for the guest.
+func KernelIPArgument(allocation Allocation, deviceName string) (string, error) {
+	if !allocation.Subnet.IsValid() ||
+		!allocation.Subnet.Addr().Is4() ||
+		!allocation.Subnet.Addr().IsPrivate() ||
+		allocation.Subnet.Bits() != microVMSubnetBits ||
+		allocation.Subnet != allocation.Subnet.Masked() {
+		return "", fmt.Errorf("%w: subnet must be a canonical IPv4 /30", ErrInvalidAllocation)
+	}
+	if allocation.HostIP != addIPv4(allocation.Subnet.Addr(), 1) {
+		return "", fmt.Errorf("%w: host IP must be the first usable address", ErrInvalidAllocation)
+	}
+	if allocation.GuestIP != addIPv4(allocation.Subnet.Addr(), 2) {
+		return "", fmt.Errorf("%w: guest IP must be the second usable address", ErrInvalidAllocation)
+	}
+	if !guestDeviceNamePattern.MatchString(deviceName) {
+		return "", fmt.Errorf("%w: invalid guest device name %q", ErrInvalidAllocation, deviceName)
+	}
+
+	return fmt.Sprintf(
+		"ip=%s::%s:255.255.255.252::%s:off",
+		allocation.GuestIP,
+		allocation.HostIP,
+		deviceName,
+	), nil
 }
 
 // AddressAllocator owns active microVM address assignments from an IPv4 pool.

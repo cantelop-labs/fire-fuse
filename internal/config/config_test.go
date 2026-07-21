@@ -103,6 +103,11 @@ func TestValidate(t *testing.T) {
 			profile.BootArgs = "  "
 			c.Profiles["ubuntu-24"] = profile
 		}},
+		{name: "reserved network boot args", change: func(c *Config) {
+			profile := c.Profiles["ubuntu-24"]
+			profile.BootArgs += " ip=dhcp"
+			c.Profiles["ubuntu-24"] = profile
+		}},
 	}
 
 	for _, test := range tests {

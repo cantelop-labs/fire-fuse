@@ -115,6 +115,11 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(profile.BootArgs) == "" {
 			return fmt.Errorf("%w: profiles.%s.boot_args is required", ErrInvalid, name)
 		}
+		for _, argument := range strings.Fields(profile.BootArgs) {
+			if strings.HasPrefix(argument, "ip=") {
+				return fmt.Errorf("%w: profiles.%s.boot_args cannot set reserved ip= networking", ErrInvalid, name)
+			}
+		}
 	}
 
 	return nil

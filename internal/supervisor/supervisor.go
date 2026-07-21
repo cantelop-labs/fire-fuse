@@ -54,10 +54,15 @@ type networkDependencies struct {
 	deleteTAP func(context.Context, string) error
 }
 
+type instanceNetwork struct {
+	addressAllocated bool
+	tapOwned         bool
+}
+
 type instance struct {
-	layout     firecracker.JailLayout
-	process    managedProcess
-	networking bool
+	layout  firecracker.JailLayout
+	process managedProcess
+	network *instanceNetwork
 }
 
 type operationSlot struct {
@@ -177,12 +182,19 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 
 	owned := &instance{layout: layout}
 	var networkInterface *firecracker.NetworkInterface
+	bootArgs := profile.BootArgs
 	if s.deps.network != nil {
 		allocation, err := s.deps.network.allocate(machine.ID)
 		if err != nil {
 			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("allocate network addresses: %w", err))
 		}
-		owned.networking = true
+		owned.network = &instanceNetwork{addressAllocated: true}
+		kernelIPArgument, err := network.KernelIPArgument(allocation, guestInterfaceID)
+		if err != nil {
+			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("build guest network boot argument: %w", err))
+		}
+		bootArgs += " " + kernelIPArgument
+		owned.network.tapOwned = true
 		tapName, err := s.deps.network.createTAP(
 			ctx,
 			machine.ID,
@@ -215,7 +227,7 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 		MemoryMiB:        machine.MemoryMiB,
 		KernelImagePath:  layout.JailedKernel,
 		RootFSPath:       layout.JailedRootFS,
-		BootArgs:         profile.BootArgs,
+		BootArgs:         bootArgs,
 		NetworkInterface: networkInterface,
 	})
 	client.CloseIdleConnections()
@@ -371,9 +383,11 @@ func (s *Supervisor) cleanupInstance(ctx context.Context, vmID string, owned *in
 	defer cancel()
 
 	var tapErr, releaseErr error
-	if owned.networking && s.deps.network != nil {
-		tapErr = s.deps.network.deleteTAP(cleanupCtx, vmID)
-		if tapErr == nil {
+	if owned.network != nil && s.deps.network != nil {
+		if owned.network.tapOwned {
+			tapErr = s.deps.network.deleteTAP(cleanupCtx, vmID)
+		}
+		if owned.network.addressAllocated && tapErr == nil {
 			releaseErr = s.deps.network.release(vmID)
 		}
 	}
