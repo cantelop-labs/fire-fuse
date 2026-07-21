@@ -146,8 +146,18 @@ func TestSupervisorStartAndStop(t *testing.T) {
 		},
 	})
 
-	if err := supervisor.Start(context.Background(), machine); err != nil {
+	runtime, err := supervisor.Start(context.Background(), machine)
+	if err != nil {
 		t.Fatalf("Start() error = %v", err)
+	}
+	wantRuntime := microvm.RuntimeInfo{Network: microvm.NetworkAssignment{
+		GuestIP:   "172.16.0.2",
+		GatewayIP: "172.16.0.1",
+		Subnet:    "172.16.0.0/30",
+		GuestMAC:  "02:fc:ac:10:00:02",
+	}}
+	if runtime != wantRuntime {
+		t.Errorf("Start() runtime = %#v, want %#v", runtime, wantRuntime)
 	}
 	if !prepared || launched != 1 {
 		t.Errorf("prepared = %t, launch count = %d", prepared, launched)
@@ -187,8 +197,12 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	default:
 	}
 
-	if err := supervisor.Start(context.Background(), machine); err != nil {
+	secondRuntime, err := supervisor.Start(context.Background(), machine)
+	if err != nil {
 		t.Fatalf("second Start() error = %v", err)
+	}
+	if secondRuntime != runtime {
+		t.Errorf("second Start() runtime = %#v, want %#v", secondRuntime, runtime)
 	}
 	if launched != 1 {
 		t.Errorf("second Start() launched another process; count = %d", launched)
@@ -229,7 +243,7 @@ func TestSupervisorDetectsUnexpectedProcessExit(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return &fakeBootClient{}, nil },
 	})
 
-	if err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 	close(process.done)
@@ -301,7 +315,7 @@ func TestSupervisorStartRollsBackBootFailure(t *testing.T) {
 		},
 	})
 
-	err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine())
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want boot error", err)
 	}
@@ -349,7 +363,7 @@ func TestSupervisorStartRollsBackTAPCreationFailure(t *testing.T) {
 		},
 	})
 
-	err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine())
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want TAP setup error", err)
 	}
@@ -395,7 +409,7 @@ func TestSupervisorStartRollsBackForwardingFailure(t *testing.T) {
 		},
 	})
 
-	err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine())
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want forwarding setup error", err)
 	}
@@ -440,7 +454,7 @@ func TestSupervisorDoesNotDeleteTAPUntilForwardingIsRemoved(t *testing.T) {
 			},
 		},
 	})
-	if err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
@@ -489,7 +503,7 @@ func TestSupervisorDoesNotReleaseAddressUntilTAPIsDeleted(t *testing.T) {
 			removeForwarding: func(context.Context, string, network.Allocation) error { return nil },
 		},
 	})
-	if err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
@@ -526,7 +540,7 @@ func TestSupervisorRetainsFailedRollbackForStopRetry(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return &fakeBootClient{bootErr: bootErr}, nil },
 	})
 
-	err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine())
 	if !errors.Is(err, bootErr) || !errors.Is(err, cleanupErr) {
 		t.Fatalf("Start() error = %v, want boot and cleanup errors", err)
 	}
@@ -552,7 +566,7 @@ func TestSupervisorStartDoesNotCleanupFailedPreparation(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return nil, nil },
 	})
 
-	if err := supervisor.Start(context.Background(), testMachine()); !errors.Is(err, wantErr) {
+	if _, err := supervisor.Start(context.Background(), testMachine()); !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want preparation error", err)
 	}
 	if cleaned != 0 {
@@ -569,7 +583,7 @@ func TestSupervisorClassifiesUnknownProfile(t *testing.T) {
 	if !errors.Is(validateErr, microvm.ErrUnknownProfile) {
 		t.Fatalf("Validate() error = %v, want microvm.ErrUnknownProfile", validateErr)
 	}
-	err := supervisor.Start(context.Background(), machine)
+	_, err := supervisor.Start(context.Background(), machine)
 	if !errors.Is(err, microvm.ErrUnknownProfile) {
 		t.Fatalf("Start() error = %v, want microvm.ErrUnknownProfile", err)
 	}
@@ -590,7 +604,7 @@ func TestSupervisorStartRejectsProcessThatExitsDuringBoot(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return client, nil },
 	})
 
-	err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine())
 	if !errors.Is(err, ErrProcessExitedDuringStart) {
 		t.Fatalf("Start() error = %v, want ErrProcessExitedDuringStart", err)
 	}
@@ -621,7 +635,8 @@ func TestSupervisorConcurrentStartIsIdempotent(t *testing.T) {
 	errorsByCaller := make(chan error, callers)
 	for range callers {
 		go func() {
-			errorsByCaller <- supervisor.Start(context.Background(), testMachine())
+			_, err := supervisor.Start(context.Background(), testMachine())
+			errorsByCaller <- err
 		}()
 	}
 	for range callers {
@@ -649,7 +664,7 @@ func TestSupervisorStopDoesNotCleanupLiveProcess(t *testing.T) {
 		launch:    func(context.Context, firecracker.JailLayout) (managedProcess, error) { return process, nil },
 		newClient: func(string) (bootClient, error) { return &fakeBootClient{}, nil },
 	})
-	if err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 

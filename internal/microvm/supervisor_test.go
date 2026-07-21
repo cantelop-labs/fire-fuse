@@ -35,8 +35,8 @@ func (s failRunningStore) Transition(id string, next State, at time.Time) (Machi
 	return s.MemoryStore.Transition(id, next, at)
 }
 
-func (s fakeSupervisor) Start(ctx context.Context, machine Machine) error {
-	return s.start(ctx, machine)
+func (s fakeSupervisor) Start(ctx context.Context, machine Machine) (RuntimeInfo, error) {
+	return RuntimeInfo{}, s.start(ctx, machine)
 }
 
 func (s fakeSupervisor) Stop(ctx context.Context, machine Machine) error {

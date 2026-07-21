@@ -158,28 +158,28 @@ func (s *Supervisor) Validate(spec microvm.CreateSpec) error {
 }
 
 // Start prepares, launches, configures, and registers one Firecracker microVM.
-func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
+func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) (microvm.RuntimeInfo, error) {
 	slot := s.slotFor(machine.ID)
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 
 	if slot.instance != nil {
 		if slot.instance.process != nil && !processExited(slot.instance.process) {
-			return nil
+			return runtimeInfo(slot.instance), nil
 		}
 		if err := s.cleanupInstance(context.Background(), machine.ID, slot.instance); err != nil {
-			return fmt.Errorf("clean up exited microVM before restart: %w", err)
+			return microvm.RuntimeInfo{}, fmt.Errorf("clean up exited microVM before restart: %w", err)
 		}
 		slot.instance = nil
 	}
 
 	profile, err := s.config.GetProfile(machine.Profile)
 	if err != nil {
-		return classifyProfileError(err)
+		return microvm.RuntimeInfo{}, classifyProfileError(err)
 	}
 	layout, err := s.deps.newLayout(s.config.RuntimeDir, s.config.FirecrackerBin, machine.ID)
 	if err != nil {
-		return fmt.Errorf("derive Firecracker jail layout: %w", err)
+		return microvm.RuntimeInfo{}, fmt.Errorf("derive Firecracker jail layout: %w", err)
 	}
 	if err := s.deps.prepare(
 		layout,
@@ -188,7 +188,7 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 		s.config.JailerUID,
 		s.config.JailerGID,
 	); err != nil {
-		return fmt.Errorf("prepare Firecracker jail: %w", err)
+		return microvm.RuntimeInfo{}, fmt.Errorf("prepare Firecracker jail: %w", err)
 	}
 
 	owned := &instance{layout: layout}
@@ -197,7 +197,7 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 	if s.deps.network != nil {
 		allocation, err := s.deps.network.allocate(machine.ID)
 		if err != nil {
-			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("allocate network addresses: %w", err))
+			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("allocate network addresses: %w", err))
 		}
 		owned.network = &instanceNetwork{
 			addressAllocated: true,
@@ -205,7 +205,7 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 		}
 		kernelIPArgument, err := network.KernelIPArgument(allocation, guestInterfaceID)
 		if err != nil {
-			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("build guest network boot argument: %w", err))
+			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("build guest network boot argument: %w", err))
 		}
 		bootArgs += " " + kernelIPArgument
 		owned.network.tapOwned = true
@@ -217,12 +217,12 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 			s.config.JailerGID,
 		)
 		if err != nil {
-			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("create TAP device: %w", err))
+			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("create TAP device: %w", err))
 		}
 		owned.network.tapName = tapName
 		owned.network.forwardingOwned = true
 		if err := s.deps.network.applyForwarding(ctx, tapName, allocation); err != nil {
-			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("apply network forwarding: %w", err))
+			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("apply network forwarding: %w", err))
 		}
 		networkInterface = &firecracker.NetworkInterface{
 			InterfaceID:    guestInterfaceID,
@@ -233,12 +233,12 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 
 	process, err := s.deps.launch(ctx, layout)
 	if err != nil {
-		return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("launch Firecracker: %w", err))
+		return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("launch Firecracker: %w", err))
 	}
 	owned.process = process
 	client, err := s.deps.newClient(layout.HostAPISocket)
 	if err != nil {
-		return s.rollback(slot, machine.ID, owned, fmt.Errorf("create Firecracker API client: %w", err))
+		return microvm.RuntimeInfo{}, s.rollback(slot, machine.ID, owned, fmt.Errorf("create Firecracker API client: %w", err))
 	}
 
 	bootErr := client.ConfigureAndStart(ctx, firecracker.BootConfig{
@@ -251,14 +251,27 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 	})
 	client.CloseIdleConnections()
 	if bootErr != nil {
-		return s.rollback(slot, machine.ID, owned, fmt.Errorf("configure and start Firecracker: %w", bootErr))
+		return microvm.RuntimeInfo{}, s.rollback(slot, machine.ID, owned, fmt.Errorf("configure and start Firecracker: %w", bootErr))
 	}
 	if processExited(process) {
-		return s.rollback(slot, machine.ID, owned, ErrProcessExitedDuringStart)
+		return microvm.RuntimeInfo{}, s.rollback(slot, machine.ID, owned, ErrProcessExitedDuringStart)
 	}
 
 	slot.instance = owned
-	return nil
+	return runtimeInfo(owned), nil
+}
+
+func runtimeInfo(owned *instance) microvm.RuntimeInfo {
+	if owned == nil || owned.network == nil {
+		return microvm.RuntimeInfo{}
+	}
+	allocation := owned.network.allocation
+	return microvm.RuntimeInfo{Network: microvm.NetworkAssignment{
+		GuestIP:   allocation.GuestIP.String(),
+		GatewayIP: allocation.HostIP.String(),
+		Subnet:    allocation.Subnet.String(),
+		GuestMAC:  allocation.GuestMAC,
+	}}
 }
 
 func classifyProfileError(err error) error {

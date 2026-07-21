@@ -145,7 +145,7 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 		return Machine{}, ErrSupervisorUnavailable
 	}
 
-	if err := s.supervisor.Start(ctx, machine); err != nil {
+	if _, err := s.supervisor.Start(ctx, machine); err != nil {
 		startErr := classifyRuntimeStartError(err)
 		failed, transitionErr := s.store.Fail(id, Failure{Reason: FailureRuntimeStart}, s.now().UTC())
 		if transitionErr != nil {
