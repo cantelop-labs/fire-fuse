@@ -14,7 +14,7 @@ func TestCheck(t *testing.T) {
 	cfg := hostFixture(t)
 	var ownership struct{ uid, gid int }
 
-	if err := check(cfg, "/dev/null", func(_ string, uid, gid int) error {
+	if err := check(cfg, "/dev/null", forwardingFixture(t, "1\n"), func(_ string, uid, gid int) error {
 		ownership.uid = uid
 		ownership.gid = gid
 		return nil
@@ -39,8 +39,14 @@ func TestCheckReportsHostProblems(t *testing.T) {
 		change     func(*testing.T, *config.Config)
 		kvmPath    func(*config.Config) string
 		chown      chownFunc
+		forwarding string
 		wantDetail string
 	}{
+		{
+			name:       "IPv4 forwarding is disabled",
+			forwarding: "0\n",
+			wantDetail: "IPv4 forwarding is disabled",
+		},
 		{
 			name:       "KVM is not a device",
 			kvmPath:    func(cfg *config.Config) string { return cfg.Profiles["test"].KernelImage },
@@ -110,7 +116,11 @@ func TestCheckReportsHostProblems(t *testing.T) {
 				chown = func(string, int, int) error { return nil }
 			}
 
-			err := check(cfg, kvmPath, chown)
+			forwardingValue := test.forwarding
+			if forwardingValue == "" {
+				forwardingValue = "1\n"
+			}
+			err := check(cfg, kvmPath, forwardingFixture(t, forwardingValue), chown)
 			if !errors.Is(err, ErrHostUnavailable) {
 				t.Fatalf("check() error = %v, want ErrHostUnavailable", err)
 			}
@@ -128,7 +138,7 @@ func TestCheckAggregatesProblems(t *testing.T) {
 	cfg.Network.IPBin = filepath.Join(t.TempDir(), "missing-ip")
 	cfg.Network.IPTablesBin = filepath.Join(t.TempDir(), "missing-iptables")
 
-	err := check(cfg, "/dev/null", func(string, int, int) error { return nil })
+	err := check(cfg, "/dev/null", forwardingFixture(t, "1\n"), func(string, int, int) error { return nil })
 	if err == nil ||
 		!strings.Contains(err.Error(), "missing-firecracker") ||
 		!strings.Contains(err.Error(), "missing-jailer") ||
@@ -136,6 +146,22 @@ func TestCheckAggregatesProblems(t *testing.T) {
 		!strings.Contains(err.Error(), "missing-iptables") {
 		t.Fatalf("check() error = %v, want all missing executables", err)
 	}
+}
+
+func TestCheckIPv4ForwardingReportsReadFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing-ip-forward")
+	if err := checkIPv4Forwarding(path); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("checkIPv4Forwarding() error = %v, want path detail", err)
+	}
+}
+
+func forwardingFixture(t *testing.T, value string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ip_forward")
+	if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
+		t.Fatalf("WriteFile(ip_forward) error = %v", err)
+	}
+	return path
 }
 
 func hostFixture(t *testing.T) config.Config {

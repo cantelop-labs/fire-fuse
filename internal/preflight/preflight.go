@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/stepandel/fire-fuse/internal/config"
 )
 
-const kvmDevicePath = "/dev/kvm"
+const (
+	kvmDevicePath      = "/dev/kvm"
+	ipv4ForwardingPath = "/proc/sys/net/ipv4/ip_forward"
+)
 
 var ErrHostUnavailable = errors.New("firecracker host is unavailable")
 
@@ -18,12 +22,13 @@ type chownFunc func(string, int, int) error
 
 // Check verifies host resources without starting a microVM.
 func Check(cfg config.Config) error {
-	return check(cfg, kvmDevicePath, os.Chown)
+	return check(cfg, kvmDevicePath, ipv4ForwardingPath, os.Chown)
 }
 
-func check(cfg config.Config, kvmPath string, chown chownFunc) error {
+func check(cfg config.Config, kvmPath, forwardingPath string, chown chownFunc) error {
 	var checks []error
 	checks = append(checks, checkKVM(kvmPath))
+	checks = append(checks, checkIPv4Forwarding(forwardingPath))
 	checks = append(checks, checkExecutable("firecracker_bin", cfg.FirecrackerBin))
 	checks = append(checks, checkExecutable("jailer_bin", cfg.JailerBin))
 	checks = append(checks, checkExecutable("network.ip_bin", cfg.Network.IPBin))
@@ -43,6 +48,18 @@ func check(cfg config.Config, kvmPath string, chown chownFunc) error {
 
 	if err := errors.Join(checks...); err != nil {
 		return errors.Join(ErrHostUnavailable, err)
+	}
+	return nil
+}
+
+func checkIPv4Forwarding(path string) error {
+	value, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read IPv4 forwarding setting %s: %w", path, err)
+	}
+	trimmed := strings.TrimSpace(string(value))
+	if trimmed != "1" {
+		return fmt.Errorf("IPv4 forwarding is disabled in %s: got %q, want %q", path, trimmed, "1")
 	}
 	return nil
 }
