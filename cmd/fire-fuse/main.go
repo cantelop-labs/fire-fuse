@@ -14,6 +14,7 @@ import (
 	"github.com/stepandel/fire-fuse/internal/config"
 	"github.com/stepandel/fire-fuse/internal/httpapi"
 	"github.com/stepandel/fire-fuse/internal/microvm"
+	"github.com/stepandel/fire-fuse/internal/preflight"
 	"github.com/stepandel/fire-fuse/internal/supervisor"
 )
 
@@ -28,6 +29,10 @@ func main() {
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		logger.Error("could not load configuration", "path", *configPath, "error", err)
+		os.Exit(1)
+	}
+	if err := preflight.Check(cfg); err != nil {
+		logger.Error("host preflight failed", "error", err)
 		os.Exit(1)
 	}
 	runtimeSupervisor, err := supervisor.New(cfg, os.Stdout)

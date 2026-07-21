@@ -1,0 +1,147 @@
+package preflight
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stepandel/fire-fuse/internal/config"
+)
+
+func TestCheck(t *testing.T) {
+	cfg := hostFixture(t)
+	var ownership struct{ uid, gid int }
+
+	if err := check(cfg, "/dev/null", func(_ string, uid, gid int) error {
+		ownership.uid = uid
+		ownership.gid = gid
+		return nil
+	}); err != nil {
+		t.Fatalf("check() error = %v", err)
+	}
+	if ownership.uid != cfg.JailerUID || ownership.gid != cfg.JailerGID {
+		t.Errorf("ownership probe = %d:%d, want %d:%d", ownership.uid, ownership.gid, cfg.JailerUID, cfg.JailerGID)
+	}
+	entries, err := os.ReadDir(cfg.RuntimeDir)
+	if err != nil {
+		t.Fatalf("ReadDir() error = %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("runtime directory contains write-probe residue: %v", entries)
+	}
+}
+
+func TestCheckReportsHostProblems(t *testing.T) {
+	tests := []struct {
+		name       string
+		change     func(*testing.T, *config.Config)
+		kvmPath    func(*config.Config) string
+		chown      chownFunc
+		wantDetail string
+	}{
+		{
+			name:       "KVM is not a device",
+			kvmPath:    func(cfg *config.Config) string { return cfg.Profiles["test"].KernelImage },
+			wantDetail: "not a character device",
+		},
+		{
+			name: "Firecracker is not executable",
+			change: func(t *testing.T, cfg *config.Config) {
+				if err := os.Chmod(cfg.FirecrackerBin, 0o600); err != nil {
+					t.Fatalf("Chmod() error = %v", err)
+				}
+			},
+			wantDetail: "no executable permission bit",
+		},
+		{
+			name:       "runtime path is not a directory",
+			change:     func(_ *testing.T, cfg *config.Config) { cfg.RuntimeDir = cfg.Profiles["test"].KernelImage },
+			wantDetail: "is not a directory",
+		},
+		{
+			name: "boot image is empty",
+			change: func(t *testing.T, cfg *config.Config) {
+				if err := os.WriteFile(cfg.Profiles["test"].RootFSImage, nil, 0o600); err != nil {
+					t.Fatalf("WriteFile() error = %v", err)
+				}
+			},
+			wantDetail: "is empty",
+		},
+		{
+			name:       "jail ownership cannot be set",
+			chown:      func(string, int, int) error { return errors.New("operation not permitted") },
+			wantDetail: "set jail ownership",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := hostFixture(t)
+			if test.change != nil {
+				test.change(t, &cfg)
+			}
+			kvmPath := "/dev/null"
+			if test.kvmPath != nil {
+				kvmPath = test.kvmPath(&cfg)
+			}
+
+			chown := test.chown
+			if chown == nil {
+				chown = func(string, int, int) error { return nil }
+			}
+
+			err := check(cfg, kvmPath, chown)
+			if !errors.Is(err, ErrHostUnavailable) {
+				t.Fatalf("check() error = %v, want ErrHostUnavailable", err)
+			}
+			if !strings.Contains(err.Error(), test.wantDetail) {
+				t.Errorf("check() error = %v, want detail %q", err, test.wantDetail)
+			}
+		})
+	}
+}
+
+func TestCheckAggregatesProblems(t *testing.T) {
+	cfg := hostFixture(t)
+	cfg.FirecrackerBin = filepath.Join(t.TempDir(), "missing-firecracker")
+	cfg.JailerBin = filepath.Join(t.TempDir(), "missing-jailer")
+
+	err := check(cfg, "/dev/null", func(string, int, int) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "missing-firecracker") || !strings.Contains(err.Error(), "missing-jailer") {
+		t.Fatalf("check() error = %v, want both missing executables", err)
+	}
+}
+
+func hostFixture(t *testing.T) config.Config {
+	t.Helper()
+	directory := t.TempDir()
+	write := func(name, contents string, mode os.FileMode) string {
+		t.Helper()
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, []byte(contents), mode); err != nil {
+			t.Fatalf("WriteFile(%s) error = %v", name, err)
+		}
+		return path
+	}
+	runtimeDir := filepath.Join(directory, "runtime")
+	if err := os.Mkdir(runtimeDir, 0o700); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+
+	return config.Config{
+		FirecrackerBin: write("firecracker", "binary", 0o700),
+		JailerBin:      write("jailer", "binary", 0o700),
+		JailerUID:      1000,
+		JailerGID:      1000,
+		RuntimeDir:     runtimeDir,
+		Profiles: map[string]config.Profile{
+			"test": {
+				KernelImage: write("vmlinux", "kernel", 0o600),
+				RootFSImage: write("rootfs.ext4", "rootfs", 0o600),
+				BootArgs:    "console=ttyS0",
+			},
+		},
+	}
+}

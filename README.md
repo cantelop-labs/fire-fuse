@@ -84,7 +84,9 @@ startup timeout, cancellation, and non-socket paths are reported distinctly.
 The concrete supervisor composes profile resolution, jail preparation, process
 launch, API boot, an in-memory process registry, and reverse-order rollback.
 The executable loads this supervisor from `-config`; configuration validation
-checks structure but intentionally leaves host file checks to runtime setup.
+first checks structure, then verifies `/dev/kvm` access, executable binaries,
+readable non-empty boot images, a writable runtime directory, and permission to
+assign jail ownership to the configured UID/GID before opening the HTTP listener.
 
 The Firecracker package contains a tested HTTP client pinned to a Unix domain
 socket. It handles JSON requests and bounded API error responses, but typed
