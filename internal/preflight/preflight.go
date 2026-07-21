@@ -26,6 +26,7 @@ func check(cfg config.Config, kvmPath string, chown chownFunc) error {
 	checks = append(checks, checkKVM(kvmPath))
 	checks = append(checks, checkExecutable("firecracker_bin", cfg.FirecrackerBin))
 	checks = append(checks, checkExecutable("jailer_bin", cfg.JailerBin))
+	checks = append(checks, checkExecutable("network.ip_bin", cfg.Network.IPBin))
 	checks = append(checks, checkRuntimeDirectory(cfg.RuntimeDir, cfg.JailerUID, cfg.JailerGID, chown))
 
 	profileNames := make([]string, 0, len(cfg.Profiles))

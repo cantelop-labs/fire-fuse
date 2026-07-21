@@ -56,6 +56,15 @@ func TestCheckReportsHostProblems(t *testing.T) {
 			wantDetail: "no executable permission bit",
 		},
 		{
+			name: "ip is not executable",
+			change: func(t *testing.T, cfg *config.Config) {
+				if err := os.Chmod(cfg.Network.IPBin, 0o600); err != nil {
+					t.Fatalf("Chmod() error = %v", err)
+				}
+			},
+			wantDetail: "network.ip_bin",
+		},
+		{
 			name:       "runtime path is not a directory",
 			change:     func(_ *testing.T, cfg *config.Config) { cfg.RuntimeDir = cfg.Profiles["test"].KernelImage },
 			wantDetail: "is not a directory",
@@ -107,10 +116,14 @@ func TestCheckAggregatesProblems(t *testing.T) {
 	cfg := hostFixture(t)
 	cfg.FirecrackerBin = filepath.Join(t.TempDir(), "missing-firecracker")
 	cfg.JailerBin = filepath.Join(t.TempDir(), "missing-jailer")
+	cfg.Network.IPBin = filepath.Join(t.TempDir(), "missing-ip")
 
 	err := check(cfg, "/dev/null", func(string, int, int) error { return nil })
-	if err == nil || !strings.Contains(err.Error(), "missing-firecracker") || !strings.Contains(err.Error(), "missing-jailer") {
-		t.Fatalf("check() error = %v, want both missing executables", err)
+	if err == nil ||
+		!strings.Contains(err.Error(), "missing-firecracker") ||
+		!strings.Contains(err.Error(), "missing-jailer") ||
+		!strings.Contains(err.Error(), "missing-ip") {
+		t.Fatalf("check() error = %v, want all missing executables", err)
 	}
 }
 
