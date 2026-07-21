@@ -18,9 +18,9 @@ var (
 // ProcessIdentity identifies one Linux process without relying on its reusable
 // numeric PID alone. StartTimeTicks is field 22 from /proc/PID/stat.
 type ProcessIdentity struct {
-	PID            int
-	BootID         string
-	StartTimeTicks uint64
+	PID            int    `json:"pid"`
+	BootID         string `json:"boot_id"`
+	StartTimeTicks uint64 `json:"start_time_ticks"`
 }
 
 // RuntimeOwnership records which host resources fire-fuse has acquired for a
@@ -28,13 +28,13 @@ type ProcessIdentity struct {
 // these flags in reverse order. Paths are deliberately omitted because they are
 // derived from trusted host configuration and the validated microVM ID.
 type RuntimeOwnership struct {
-	JailPrepared      bool
-	AddressAllocated  bool
-	TAPCreated        bool
-	ForwardingApplied bool
-	TAPName           string
-	Network           NetworkAssignment
-	Process           ProcessIdentity
+	JailPrepared      bool              `json:"jail_prepared"`
+	AddressAllocated  bool              `json:"address_allocated"`
+	TAPCreated        bool              `json:"tap_created"`
+	ForwardingApplied bool              `json:"forwarding_applied"`
+	TAPName           string            `json:"tap_name"`
+	Network           NetworkAssignment `json:"network"`
+	Process           ProcessIdentity   `json:"process"`
 }
 
 // Validate rejects incomplete or contradictory ownership records before they
