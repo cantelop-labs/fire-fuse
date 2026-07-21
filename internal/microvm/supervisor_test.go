@@ -196,6 +196,91 @@ func TestServiceTerminateRetriesRuntimeCleanup(t *testing.T) {
 	}
 }
 
+func TestServiceTerminateAll(t *testing.T) {
+	store := NewMemoryStore()
+	for _, machine := range []Machine{
+		{ID: "vm-running", State: StateRunning},
+		{ID: "vm-stopping", State: StateStopping},
+		{ID: "vm-terminated", State: StateTerminated},
+	} {
+		if err := store.Create(machine); err != nil {
+			t.Fatalf("Create(%s) error = %v", machine.ID, err)
+		}
+	}
+	stopped := make(chan string, 3)
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error { return nil },
+		stop: func(_ context.Context, machine Machine) error {
+			stopped <- machine.ID
+			return nil
+		},
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+
+	if err := service.TerminateAll(context.Background()); err != nil {
+		t.Fatalf("TerminateAll() error = %v", err)
+	}
+	close(stopped)
+	stoppedIDs := make(map[string]bool)
+	for id := range stopped {
+		stoppedIDs[id] = true
+	}
+	if !stoppedIDs["vm-running"] || !stoppedIDs["vm-stopping"] {
+		t.Errorf("Stop() IDs = %v, want running and stopping machines", stoppedIDs)
+	}
+	if stoppedIDs["vm-terminated"] {
+		t.Error("Stop() called for an already terminated machine")
+	}
+	for _, id := range []string{"vm-running", "vm-stopping", "vm-terminated"} {
+		machine, err := store.Get(id)
+		if err != nil {
+			t.Fatalf("Get(%s) error = %v", id, err)
+		}
+		if machine.State != StateTerminated {
+			t.Errorf("%s State = %q, want %q", id, machine.State, StateTerminated)
+		}
+	}
+}
+
+func TestServiceTerminateAllContinuesAfterFailure(t *testing.T) {
+	store := NewMemoryStore()
+	for _, id := range []string{"vm-broken", "vm-healthy"} {
+		if err := store.Create(Machine{ID: id, State: StateRunning}); err != nil {
+			t.Fatalf("Create(%s) error = %v", id, err)
+		}
+	}
+	wantErr := errors.New("process did not exit")
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error { return nil },
+		stop: func(_ context.Context, machine Machine) error {
+			if machine.ID == "vm-broken" {
+				return wantErr
+			}
+			return nil
+		},
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+
+	err := service.TerminateAll(context.Background())
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("TerminateAll() error = %v, want process error", err)
+	}
+	broken, err := store.Get("vm-broken")
+	if err != nil {
+		t.Fatalf("Get(vm-broken) error = %v", err)
+	}
+	if broken.State != StateStopping {
+		t.Errorf("vm-broken State = %q, want %q", broken.State, StateStopping)
+	}
+	healthy, err := store.Get("vm-healthy")
+	if err != nil {
+		t.Fatalf("Get(vm-healthy) error = %v", err)
+	}
+	if healthy.State != StateTerminated {
+		t.Errorf("vm-healthy State = %q, want %q", healthy.State, StateTerminated)
+	}
+}
+
 func TestServiceStartMarksRuntimeFailure(t *testing.T) {
 	store := NewMemoryStore()
 	starting := Machine{ID: "vm-test", State: StateStarting}

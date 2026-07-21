@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -179,6 +180,39 @@ func (s *Service) Terminate(ctx context.Context, id string) (Machine, error) {
 			return Machine{}, fmt.Errorf("%w: cannot terminate from %s", ErrInvalidTransition, machine.State)
 		}
 	}
+}
+
+// TerminateAll concurrently terminates every non-terminated microVM.
+func (s *Service) TerminateAll(ctx context.Context) error {
+	machines, err := s.store.List()
+	if err != nil {
+		return fmt.Errorf("list microVMs for termination: %w", err)
+	}
+
+	errorsByMachine := make(chan error, len(machines))
+	var pending sync.WaitGroup
+	for _, machine := range machines {
+		if machine.State == StateTerminated {
+			continue
+		}
+
+		pending.Add(1)
+		go func(id string) {
+			defer pending.Done()
+			if _, err := s.Terminate(ctx, id); err != nil {
+				errorsByMachine <- fmt.Errorf("terminate %s: %w", id, err)
+			}
+		}(machine.ID)
+	}
+
+	pending.Wait()
+	close(errorsByMachine)
+
+	var terminationErrors []error
+	for err := range errorsByMachine {
+		terminationErrors = append(terminationErrors, err)
+	}
+	return errors.Join(terminationErrors...)
 }
 
 func wrapCleanupError(err error) error {

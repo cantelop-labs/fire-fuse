@@ -87,7 +87,8 @@ socket. It handles JSON requests and bounded API error responses, but typed
 commands now cover machine resources, boot source, a writable root drive, and
 `InstanceStart`. Networking is intentionally not part of the boot sequence yet.
 
-Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
-graceful shutdown with a five-second deadline.
+Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` stops
+accepting HTTP work, then concurrently terminates every tracked microVM. HTTP
+draining and runtime cleanup share a five-second deadline.
 
 The service does not configure host networking yet.

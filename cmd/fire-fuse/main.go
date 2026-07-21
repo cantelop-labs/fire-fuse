@@ -56,11 +56,12 @@ func main() {
 		serverErrors <- server.ListenAndServe()
 	}()
 
+	var serveErr error
 	select {
 	case err := <-serverErrors:
 		if !errors.Is(err, http.ErrServerClosed) {
+			serveErr = err
 			logger.Error("HTTP server stopped unexpectedly", "error", err)
-			os.Exit(1)
 		}
 	case <-signalContext.Done():
 		logger.Info("shutdown signal received")
@@ -69,10 +70,18 @@ func main() {
 	shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
+	shutdownFailed := serveErr != nil
 	if err := server.Shutdown(shutdownContext); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
+		shutdownFailed = true
+	}
+	if err := lifecycle.TerminateAll(shutdownContext); err != nil {
+		logger.Error("microVM shutdown incomplete", "error", err)
+		shutdownFailed = true
+	}
+	if shutdownFailed {
 		os.Exit(1)
 	}
 
-	logger.Info("HTTP server stopped")
+	logger.Info("HTTP server and microVMs stopped")
 }
