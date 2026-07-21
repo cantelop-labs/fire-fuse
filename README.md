@@ -67,6 +67,11 @@ stored state from `running` to `failed` as soon as it exits. Inspection also
 rechecks liveness as a safety net. The jail remains owned by that record until
 DELETE or service shutdown cleans it up.
 
+Failed records include a stable `failure.reason`. Startup failures use
+`runtime_start_failed`; unexpected exits use `runtime_exited` and include the
+runtime PID plus either its exit code or terminating signal. Raw process errors
+are not exposed.
+
 Terminate a record by ID:
 
 ```sh

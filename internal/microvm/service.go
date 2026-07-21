@@ -147,7 +147,7 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 
 	if err := s.supervisor.Start(ctx, machine); err != nil {
 		startErr := classifyRuntimeStartError(err)
-		failed, transitionErr := s.store.Transition(id, StateFailed, s.now().UTC())
+		failed, transitionErr := s.store.Fail(id, Failure{Reason: FailureRuntimeStart}, s.now().UTC())
 		if transitionErr != nil {
 			return Machine{}, errors.Join(
 				fmt.Errorf("start microVM runtime: %w", startErr),
@@ -282,7 +282,11 @@ func (s *Service) reconcileRuntime(machine Machine) (Machine, error) {
 		return latest, nil
 	}
 
-	failed, err := s.store.Transition(machine.ID, StateFailed, s.now().UTC())
+	exit, _ := s.supervisor.RuntimeExit(machine.ID)
+	failed, err := s.store.Fail(machine.ID, Failure{
+		Reason:      FailureRuntimeExit,
+		RuntimeExit: exit,
+	}, s.now().UTC())
 	if errors.Is(err, ErrInvalidTransition) {
 		return s.store.Get(machine.ID)
 	}

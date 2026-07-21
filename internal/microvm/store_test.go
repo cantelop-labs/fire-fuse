@@ -88,4 +88,37 @@ func TestMemoryStoreNotFound(t *testing.T) {
 	if _, err := store.Transition("missing", StateRunning, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Transition() error = %v, want ErrNotFound", err)
 	}
+	if _, err := store.Fail("missing", Failure{Reason: FailureRuntimeExit}, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Fail() error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMemoryStoreRecordsFailure(t *testing.T) {
+	store := NewMemoryStore()
+	if err := store.Create(Machine{ID: "vm-failed", State: StateRunning}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	at := time.Now().UTC()
+	failure := Failure{
+		Reason:      FailureRuntimeExit,
+		RuntimeExit: RuntimeExit{PID: 123, ExitCode: 17},
+	}
+
+	failed, err := store.Fail("vm-failed", failure, at)
+	if err != nil {
+		t.Fatalf("Fail() error = %v", err)
+	}
+	if failed.State != StateFailed || failed.Failure != failure {
+		t.Errorf("Fail() = %#v, want failed state with %#v", failed, failure)
+	}
+	if !failed.UpdatedAt.Equal(at) {
+		t.Errorf("UpdatedAt = %s, want %s", failed.UpdatedAt, at)
+	}
+	unchanged, err := store.Fail("vm-failed", failure, at.Add(time.Second))
+	if err != nil {
+		t.Fatalf("second Fail() error = %v", err)
+	}
+	if unchanged != failed {
+		t.Errorf("idempotent Fail() = %#v, want %#v", unchanged, failed)
+	}
 }

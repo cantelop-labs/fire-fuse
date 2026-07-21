@@ -13,6 +13,7 @@ type fakeSupervisor struct {
 	stop        func(context.Context, Machine) error
 	isRunning   func(string) bool
 	runtimeDone func(string) (<-chan struct{}, bool)
+	runtimeExit func(string) (RuntimeExit, bool)
 }
 
 func (s fakeSupervisor) Validate(spec CreateSpec) error {
@@ -54,6 +55,13 @@ func (s fakeSupervisor) RuntimeDone(id string) (<-chan struct{}, bool) {
 		return nil, false
 	}
 	return s.runtimeDone(id)
+}
+
+func (s fakeSupervisor) RuntimeExit(id string) (RuntimeExit, bool) {
+	if s.runtimeExit == nil {
+		return RuntimeExit{}, false
+	}
+	return s.runtimeExit(id)
 }
 
 func TestServiceStart(t *testing.T) {
@@ -189,12 +197,18 @@ func TestServiceGetMarksExitedRuntimeFailed(t *testing.T) {
 	if machine.State != StateFailed {
 		t.Errorf("State = %q, want %q", machine.State, StateFailed)
 	}
+	if machine.Failure.Reason != FailureRuntimeExit {
+		t.Errorf("Failure reason = %q, want %q", machine.Failure.Reason, FailureRuntimeExit)
+	}
 	stored, err := store.Get(running.ID)
 	if err != nil {
 		t.Fatalf("store.Get() error = %v", err)
 	}
 	if stored.State != StateFailed {
 		t.Errorf("stored State = %q, want %q", stored.State, StateFailed)
+	}
+	if stored.Failure.Reason != FailureRuntimeExit {
+		t.Errorf("stored Failure reason = %q, want %q", stored.Failure.Reason, FailureRuntimeExit)
 	}
 }
 
@@ -206,6 +220,7 @@ func TestServiceObservesRuntimeExit(t *testing.T) {
 	}
 	done := make(chan struct{})
 	running := true
+	wantExit := RuntimeExit{PID: 321, ExitCode: 9}
 	supervisor := fakeSupervisor{
 		start: func(context.Context, Machine) error { return nil },
 		stop:  func(context.Context, Machine) error { return nil },
@@ -215,6 +230,7 @@ func TestServiceObservesRuntimeExit(t *testing.T) {
 		runtimeDone: func(string) (<-chan struct{}, bool) {
 			return done, true
 		},
+		runtimeExit: func(string) (RuntimeExit, bool) { return wantExit, true },
 	}
 	service := NewServiceWithSupervisor(store, supervisor)
 	if _, err := service.Start(context.Background(), starting.ID); err != nil {
@@ -224,6 +240,13 @@ func TestServiceObservesRuntimeExit(t *testing.T) {
 	running = false
 	close(done)
 	waitForState(t, store, starting.ID, StateFailed)
+	failed, err := store.Get(starting.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if failed.Failure.Reason != FailureRuntimeExit || failed.Failure.RuntimeExit != wantExit {
+		t.Errorf("Failure = %#v, want runtime exit %#v", failed.Failure, wantExit)
+	}
 }
 
 func TestServiceIgnoresRuntimeExitDuringTermination(t *testing.T) {
@@ -493,12 +516,18 @@ func TestServiceStartMarksRuntimeFailure(t *testing.T) {
 	if failed.State != StateFailed {
 		t.Errorf("State = %q, want %q", failed.State, StateFailed)
 	}
+	if failed.Failure.Reason != FailureRuntimeStart {
+		t.Errorf("Failure reason = %q, want %q", failed.Failure.Reason, FailureRuntimeStart)
+	}
 	stored, getErr := store.Get(starting.ID)
 	if getErr != nil {
 		t.Fatalf("Get() error = %v", getErr)
 	}
 	if stored.State != StateFailed {
 		t.Errorf("stored State = %q, want %q", stored.State, StateFailed)
+	}
+	if stored.Failure.Reason != FailureRuntimeStart {
+		t.Errorf("stored Failure reason = %q, want %q", stored.Failure.Reason, FailureRuntimeStart)
 	}
 }
 

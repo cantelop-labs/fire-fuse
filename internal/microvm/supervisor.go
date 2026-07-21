@@ -12,4 +12,5 @@ type Supervisor interface {
 	Stop(context.Context, Machine) error
 	IsRunning(id string) bool
 	RuntimeDone(id string) (<-chan struct{}, bool)
+	RuntimeExit(id string) (RuntimeExit, bool)
 }

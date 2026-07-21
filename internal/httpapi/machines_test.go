@@ -150,3 +150,27 @@ func TestCreateMachineMapsServiceErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestMachineResponseIncludesSanitizedFailure(t *testing.T) {
+	response := newMachineResponse(microvm.Machine{
+		ID:    "vm-failed",
+		State: microvm.StateFailed,
+		Failure: microvm.Failure{
+			Reason: microvm.FailureRuntimeExit,
+			RuntimeExit: microvm.RuntimeExit{
+				PID:      123,
+				ExitCode: 17,
+			},
+		},
+	})
+
+	if response.Failure == nil || response.Failure.Reason != microvm.FailureRuntimeExit {
+		t.Fatalf("Failure = %#v, want runtime exit", response.Failure)
+	}
+	if response.Failure.RuntimeExit == nil {
+		t.Fatal("RuntimeExit is nil")
+	}
+	if response.Failure.RuntimeExit.PID != 123 || response.Failure.RuntimeExit.ExitCode == nil || *response.Failure.RuntimeExit.ExitCode != 17 {
+		t.Errorf("RuntimeExit = %#v, want PID 123 and exit code 17", response.Failure.RuntimeExit)
+	}
+}

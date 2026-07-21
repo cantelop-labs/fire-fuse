@@ -14,17 +14,37 @@ const (
 	StateFailed     State = "failed"
 )
 
-// Machine is fire-fuse's durable view of one microVM.
-//
-// It deliberately contains desired configuration and lifecycle metadata only.
-// Runtime details such as a process ID and API socket will be added when the
-// Firecracker process supervisor is introduced.
+// FailureReason is a stable, non-sensitive lifecycle failure category.
+type FailureReason string
+
+const (
+	FailureRuntimeStart FailureReason = "runtime_start_failed"
+	FailureRuntimeExit  FailureReason = "runtime_exited"
+)
+
+// RuntimeExit describes how a supervised process ended.
+type RuntimeExit struct {
+	PID      int
+	ExitCode int
+	Signal   string
+}
+
+// Failure contains persisted diagnostics safe to expose through the API.
+type Failure struct {
+	Reason      FailureReason
+	RuntimeExit RuntimeExit
+}
+
+// Machine is fire-fuse's stored view of one microVM. It contains desired
+// configuration, lifecycle state, and only runtime diagnostics safe for API
+// callers; host paths and raw process errors remain supervisor-owned.
 type Machine struct {
 	ID        string
 	Profile   string
 	VCPUs     int
 	MemoryMiB int
 	State     State
+	Failure   Failure
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

@@ -20,13 +20,25 @@ type createMachineRequest struct {
 }
 
 type machineResponse struct {
-	ID        string        `json:"id"`
-	Profile   string        `json:"profile"`
-	VCPUs     int           `json:"vcpus"`
-	MemoryMiB int           `json:"memory_mib"`
-	State     microvm.State `json:"state"`
-	CreatedAt time.Time     `json:"created_at"`
-	UpdatedAt time.Time     `json:"updated_at"`
+	ID        string           `json:"id"`
+	Profile   string           `json:"profile"`
+	VCPUs     int              `json:"vcpus"`
+	MemoryMiB int              `json:"memory_mib"`
+	State     microvm.State    `json:"state"`
+	Failure   *failureResponse `json:"failure,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
+	UpdatedAt time.Time        `json:"updated_at"`
+}
+
+type failureResponse struct {
+	Reason      microvm.FailureReason `json:"reason"`
+	RuntimeExit *runtimeExitResponse  `json:"runtime_exit,omitempty"`
+}
+
+type runtimeExitResponse struct {
+	PID      int    `json:"pid"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	Signal   string `json:"signal,omitempty"`
 }
 
 type machineListResponse struct {
@@ -144,7 +156,7 @@ func decodeCreateMachineRequest(w http.ResponseWriter, r *http.Request) (createM
 }
 
 func newMachineResponse(machine microvm.Machine) machineResponse {
-	return machineResponse{
+	response := machineResponse{
 		ID:        machine.ID,
 		Profile:   machine.Profile,
 		VCPUs:     machine.VCPUs,
@@ -153,4 +165,19 @@ func newMachineResponse(machine microvm.Machine) machineResponse {
 		CreatedAt: machine.CreatedAt,
 		UpdatedAt: machine.UpdatedAt,
 	}
+	if machine.Failure.Reason == "" {
+		return response
+	}
+
+	response.Failure = &failureResponse{Reason: machine.Failure.Reason}
+	if machine.Failure.RuntimeExit.PID == 0 {
+		return response
+	}
+	exit := machine.Failure.RuntimeExit
+	exitResponse := &runtimeExitResponse{PID: exit.PID, Signal: exit.Signal}
+	if exit.Signal == "" {
+		exitResponse.ExitCode = &exit.ExitCode
+	}
+	response.Failure.RuntimeExit = exitResponse
+	return response
 }

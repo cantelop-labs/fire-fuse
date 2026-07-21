@@ -57,9 +57,16 @@ func (r *fakeRuntime) RuntimeDone(string) (<-chan struct{}, bool) {
 	return nil, false
 }
 
+func (r *fakeRuntime) RuntimeExit(string) (microvm.RuntimeExit, bool) {
+	return microvm.RuntimeExit{}, false
+}
+
 type machineBody struct {
-	ID    string        `json:"id"`
-	State microvm.State `json:"state"`
+	ID      string        `json:"id"`
+	State   microvm.State `json:"state"`
+	Failure *struct {
+		Reason microvm.FailureReason `json:"reason"`
+	} `json:"failure,omitempty"`
 }
 
 type machineListBody struct {
@@ -130,6 +137,9 @@ func TestLifecycleHTTPIntegrationMarksFailedStart(t *testing.T) {
 	list := decodeJSON[machineListBody](t, listRecorder)
 	if len(list.Items) != 1 || list.Items[0].State != microvm.StateFailed {
 		t.Errorf("stored machines = %#v, want one failed machine", list.Items)
+	}
+	if len(list.Items) == 1 && (list.Items[0].Failure == nil || list.Items[0].Failure.Reason != microvm.FailureRuntimeStart) {
+		t.Errorf("stored failure = %#v, want %q", list.Items[0].Failure, microvm.FailureRuntimeStart)
 	}
 }
 

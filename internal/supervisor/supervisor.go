@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/stepandel/fire-fuse/internal/config"
@@ -24,6 +26,7 @@ var ErrProcessExitedDuringStart = errors.New("Firecracker process exited during 
 type managedProcess interface {
 	PID() int
 	Done() <-chan struct{}
+	Wait() error
 	Stop(context.Context) error
 }
 
@@ -242,6 +245,43 @@ func (s *Supervisor) RuntimeDone(id string) (<-chan struct{}, bool) {
 		return nil, false
 	}
 	return slot.instance.process.Done(), true
+}
+
+// RuntimeExit returns sanitized exit information for a completed process.
+func (s *Supervisor) RuntimeExit(id string) (microvm.RuntimeExit, bool) {
+	s.slotsMu.Lock()
+	slot, exists := s.slots[id]
+	s.slotsMu.Unlock()
+	if !exists {
+		return microvm.RuntimeExit{}, false
+	}
+
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.instance == nil || slot.instance.process == nil || !processExited(slot.instance.process) {
+		return microvm.RuntimeExit{}, false
+	}
+	return newRuntimeExit(slot.instance.process), true
+}
+
+func newRuntimeExit(process managedProcess) microvm.RuntimeExit {
+	exit := microvm.RuntimeExit{PID: process.PID()}
+	err := process.Wait()
+	if err == nil {
+		return exit
+	}
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		exit.ExitCode = -1
+		return exit
+	}
+	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		exit.Signal = status.Signal().String()
+		return exit
+	}
+	exit.ExitCode = exitErr.ExitCode()
+	return exit
 }
 
 func (s *Supervisor) rollback(

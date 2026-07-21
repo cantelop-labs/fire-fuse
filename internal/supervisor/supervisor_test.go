@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os/exec"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ type fakeProcess struct {
 	done      chan struct{}
 	stopCalls int
 	stopErr   error
+	waitErr   error
 	stayAlive bool
 }
 
@@ -28,6 +31,11 @@ func newFakeProcess() *fakeProcess {
 func (p *fakeProcess) PID() int { return 123 }
 
 func (p *fakeProcess) Done() <-chan struct{} { return p.done }
+
+func (p *fakeProcess) Wait() error {
+	<-p.done
+	return p.waitErr
+}
 
 func (p *fakeProcess) Stop(context.Context) error {
 	p.mu.Lock()
@@ -171,6 +179,31 @@ func TestSupervisorDetectsUnexpectedProcessExit(t *testing.T) {
 	close(process.done)
 	if supervisor.IsRunning(testMachine().ID) {
 		t.Error("IsRunning() = true after unexpected process exit")
+	}
+	exit, exists := supervisor.RuntimeExit(testMachine().ID)
+	if !exists {
+		t.Fatal("RuntimeExit() did not find exited process")
+	}
+	if exit.PID != process.PID() || exit.ExitCode != 0 || exit.Signal != "" {
+		t.Errorf("RuntimeExit() = %#v, want PID %d and exit code 0", exit, process.PID())
+	}
+}
+
+func TestNewRuntimeExitClassifiesExitCodeAndSignal(t *testing.T) {
+	exitCodeErr := exec.Command("sh", "-c", "exit 23").Run()
+	exitCodeProcess := newFakeProcess()
+	exitCodeProcess.waitErr = exitCodeErr
+	close(exitCodeProcess.done)
+	if exit := newRuntimeExit(exitCodeProcess); exit.ExitCode != 23 || exit.Signal != "" {
+		t.Errorf("exit-code result = %#v, want exit code 23", exit)
+	}
+
+	signalErr := exec.Command("sh", "-c", "kill -TERM $$").Run()
+	signalProcess := newFakeProcess()
+	signalProcess.waitErr = signalErr
+	close(signalProcess.done)
+	if exit := newRuntimeExit(signalProcess); exit.Signal != syscall.SIGTERM.String() {
+		t.Errorf("signal result = %#v, want signal %q", exit, syscall.SIGTERM.String())
 	}
 }
 

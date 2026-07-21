@@ -20,6 +20,7 @@ type Store interface {
 	Get(id string) (Machine, error)
 	List() ([]Machine, error)
 	Transition(id string, next State, at time.Time) (Machine, error)
+	Fail(id string, failure Failure, at time.Time) (Machine, error)
 }
 
 // MemoryStore keeps microVM state in process memory.
@@ -99,5 +100,33 @@ func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, 
 	machine.UpdatedAt = at
 	s.machines[id] = machine
 
+	return machine, nil
+}
+
+// Fail atomically records a failed state and its safe diagnostic metadata.
+func (s *MemoryStore) Fail(id string, failure Failure, at time.Time) (Machine, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	machine, exists := s.machines[id]
+	if !exists {
+		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if machine.State != StateFailed && !CanTransition(machine.State, StateFailed) {
+		return Machine{}, fmt.Errorf(
+			"%w: %s -> %s",
+			ErrInvalidTransition,
+			machine.State,
+			StateFailed,
+		)
+	}
+	if machine.State == StateFailed && machine.Failure == failure {
+		return machine, nil
+	}
+
+	machine.State = StateFailed
+	machine.Failure = failure
+	machine.UpdatedAt = at
+	s.machines[id] = machine
 	return machine, nil
 }
