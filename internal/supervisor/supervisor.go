@@ -1,0 +1,254 @@
+// Package supervisor assembles Firecracker host operations into microVM lifecycle behavior.
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/stepandel/fire-fuse/internal/config"
+	"github.com/stepandel/fire-fuse/internal/firecracker"
+	"github.com/stepandel/fire-fuse/internal/microvm"
+)
+
+const (
+	defaultSocketTimeout = 5 * time.Second
+	rollbackStopTimeout  = 5 * time.Second
+)
+
+var ErrProcessExitedDuringStart = errors.New("Firecracker process exited during startup")
+
+type managedProcess interface {
+	PID() int
+	Done() <-chan struct{}
+	Stop(context.Context) error
+}
+
+type bootClient interface {
+	ConfigureAndStart(context.Context, firecracker.BootConfig) error
+	CloseIdleConnections()
+}
+
+type dependencies struct {
+	newLayout func(string, string, string) (firecracker.JailLayout, error)
+	prepare   func(firecracker.JailLayout, string, string, int, int) error
+	cleanup   func(firecracker.JailLayout) error
+	launch    func(context.Context, firecracker.JailLayout) (managedProcess, error)
+	newClient func(string) (bootClient, error)
+}
+
+type instance struct {
+	layout  firecracker.JailLayout
+	process managedProcess
+}
+
+type operationSlot struct {
+	mu       sync.Mutex
+	instance *instance
+}
+
+// Supervisor owns the process and jail resources for configured microVMs.
+type Supervisor struct {
+	config config.Config
+	deps   dependencies
+
+	slotsMu sync.Mutex
+	slots   map[string]*operationSlot
+}
+
+var _ microvm.Supervisor = (*Supervisor)(nil)
+
+// New constructs a production Firecracker supervisor.
+func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	launcher, err := firecracker.NewLauncher(firecracker.LauncherConfig{
+		JailerBin:      cfg.JailerBin,
+		FirecrackerBin: cfg.FirecrackerBin,
+		UID:            cfg.JailerUID,
+		GID:            cfg.JailerGID,
+		SocketTimeout:  defaultSocketTimeout,
+		Output:         output,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return newSupervisor(cfg, dependencies{
+		newLayout: firecracker.NewJailLayout,
+		prepare: func(layout firecracker.JailLayout, kernel, rootfs string, uid, gid int) error {
+			return layout.PrepareAssets(kernel, rootfs, uid, gid)
+		},
+		cleanup: func(layout firecracker.JailLayout) error {
+			return layout.Cleanup()
+		},
+		launch: func(ctx context.Context, layout firecracker.JailLayout) (managedProcess, error) {
+			return launcher.Start(ctx, layout)
+		},
+		newClient: func(socketPath string) (bootClient, error) {
+			return firecracker.NewClient(socketPath)
+		},
+	}), nil
+}
+
+func newSupervisor(cfg config.Config, deps dependencies) *Supervisor {
+	return &Supervisor{
+		config: cfg,
+		deps:   deps,
+		slots:  make(map[string]*operationSlot),
+	}
+}
+
+// Start prepares, launches, configures, and registers one Firecracker microVM.
+func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
+	slot := s.slotFor(machine.ID)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+
+	if slot.instance != nil {
+		if slot.instance.process != nil && !processExited(slot.instance.process) {
+			return nil
+		}
+		if err := s.deps.cleanup(slot.instance.layout); err != nil {
+			return fmt.Errorf("clean up exited microVM before restart: %w", err)
+		}
+		slot.instance = nil
+	}
+
+	profile, err := s.config.GetProfile(machine.Profile)
+	if err != nil {
+		return err
+	}
+	layout, err := s.deps.newLayout(s.config.RuntimeDir, s.config.FirecrackerBin, machine.ID)
+	if err != nil {
+		return fmt.Errorf("derive Firecracker jail layout: %w", err)
+	}
+	if err := s.deps.prepare(
+		layout,
+		profile.KernelImage,
+		profile.RootFSImage,
+		s.config.JailerUID,
+		s.config.JailerGID,
+	); err != nil {
+		return fmt.Errorf("prepare Firecracker jail: %w", err)
+	}
+
+	process, err := s.deps.launch(ctx, layout)
+	if err != nil {
+		cleanupErr := s.deps.cleanup(layout)
+		if cleanupErr != nil {
+			slot.instance = &instance{layout: layout}
+		}
+		return errors.Join(
+			fmt.Errorf("launch Firecracker: %w", err),
+			wrapCleanupError(cleanupErr),
+		)
+	}
+	client, err := s.deps.newClient(layout.HostAPISocket)
+	if err != nil {
+		return s.rollback(slot, process, layout, fmt.Errorf("create Firecracker API client: %w", err))
+	}
+
+	bootErr := client.ConfigureAndStart(ctx, firecracker.BootConfig{
+		VCPUCount:       machine.VCPUs,
+		MemoryMiB:       machine.MemoryMiB,
+		KernelImagePath: layout.JailedKernel,
+		RootFSPath:      layout.JailedRootFS,
+		BootArgs:        profile.BootArgs,
+	})
+	client.CloseIdleConnections()
+	if bootErr != nil {
+		return s.rollback(slot, process, layout, fmt.Errorf("configure and start Firecracker: %w", bootErr))
+	}
+	if processExited(process) {
+		return s.rollback(slot, process, layout, ErrProcessExitedDuringStart)
+	}
+
+	slot.instance = &instance{layout: layout, process: process}
+	return nil
+}
+
+// Stop terminates a tracked process and then removes its VM-specific jail.
+func (s *Supervisor) Stop(ctx context.Context, machine microvm.Machine) error {
+	slot := s.slotFor(machine.ID)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+
+	if slot.instance == nil {
+		return nil
+	}
+	var stopErr error
+	if slot.instance.process != nil && !processExited(slot.instance.process) {
+		stopErr = slot.instance.process.Stop(ctx)
+		if !processExited(slot.instance.process) {
+			return stopErr
+		}
+	}
+	cleanupErr := s.deps.cleanup(slot.instance.layout)
+	if cleanupErr == nil {
+		slot.instance = nil
+	}
+	return errors.Join(
+		wrapStopError(stopErr),
+		wrapCleanupError(cleanupErr),
+	)
+}
+
+func (s *Supervisor) rollback(
+	slot *operationSlot,
+	process managedProcess,
+	layout firecracker.JailLayout,
+	cause error,
+) error {
+	stopCtx, cancel := context.WithTimeout(context.Background(), rollbackStopTimeout)
+	defer cancel()
+	stopErr := process.Stop(stopCtx)
+	if !processExited(process) {
+		slot.instance = &instance{layout: layout, process: process}
+		return errors.Join(cause, wrapStopError(stopErr))
+	}
+	cleanupErr := s.deps.cleanup(layout)
+	if cleanupErr != nil {
+		slot.instance = &instance{layout: layout, process: process}
+	}
+	return errors.Join(cause, wrapStopError(stopErr), wrapCleanupError(cleanupErr))
+}
+
+func (s *Supervisor) slotFor(id string) *operationSlot {
+	s.slotsMu.Lock()
+	defer s.slotsMu.Unlock()
+
+	slot, exists := s.slots[id]
+	if !exists {
+		slot = &operationSlot{}
+		s.slots[id] = slot
+	}
+	return slot
+}
+
+func processExited(process managedProcess) bool {
+	select {
+	case <-process.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+func wrapStopError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("stop Firecracker process: %w", err)
+}
+
+func wrapCleanupError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("clean up Firecracker jail: %w", err)
+}

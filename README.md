@@ -76,6 +76,10 @@ The process launcher now constructs the jailer command, supervises the resulting
 process without daemonizing it, and waits for a real Unix API socket. Early exit,
 startup timeout, cancellation, and non-socket paths are reported distinctly.
 
+The concrete supervisor composes profile resolution, jail preparation, process
+launch, API boot, an in-memory process registry, and reverse-order rollback. It
+is not wired into the HTTP lifecycle yet.
+
 The configuration loader is not wired into the executable yet. It validates
 structure but intentionally does not check host file existence at this stage.
 
