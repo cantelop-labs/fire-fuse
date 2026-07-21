@@ -10,6 +10,7 @@ import (
 type fakeSupervisor struct {
 	validate    func(CreateSpec) error
 	start       func(context.Context, Machine) error
+	runtime     RuntimeInfo
 	stop        func(context.Context, Machine) error
 	isRunning   func(string) bool
 	runtimeDone func(string) (<-chan struct{}, bool)
@@ -28,15 +29,12 @@ type failRunningStore struct {
 	err error
 }
 
-func (s failRunningStore) Transition(id string, next State, at time.Time) (Machine, error) {
-	if next == StateRunning {
-		return Machine{}, s.err
-	}
-	return s.MemoryStore.Transition(id, next, at)
+func (s failRunningStore) Activate(string, RuntimeInfo, time.Time) (Machine, error) {
+	return Machine{}, s.err
 }
 
 func (s fakeSupervisor) Start(ctx context.Context, machine Machine) (RuntimeInfo, error) {
-	return RuntimeInfo{}, s.start(ctx, machine)
+	return s.runtime, s.start(ctx, machine)
 }
 
 func (s fakeSupervisor) Stop(ctx context.Context, machine Machine) error {
@@ -71,7 +69,14 @@ func TestServiceStart(t *testing.T) {
 		t.Fatalf("Create() error = %v", err)
 	}
 	var received Machine
+	wantNetwork := NetworkAssignment{
+		GuestIP:   "172.16.0.2",
+		GatewayIP: "172.16.0.1",
+		Subnet:    "172.16.0.0/30",
+		GuestMAC:  "02:fc:ac:10:00:02",
+	}
 	supervisor := fakeSupervisor{
+		runtime: RuntimeInfo{Network: wantNetwork},
 		start: func(_ context.Context, machine Machine) error {
 			received = machine
 			return nil
@@ -93,12 +98,17 @@ func TestServiceStart(t *testing.T) {
 	if running.State != StateRunning {
 		t.Errorf("State = %q, want %q", running.State, StateRunning)
 	}
+	if running.Network != wantNetwork {
+		t.Errorf("Network = %#v, want %#v", running.Network, wantNetwork)
+	}
 }
 
 func TestServiceCreateAndStart(t *testing.T) {
 	store := NewMemoryStore()
 	now := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
+	wantNetwork := NetworkAssignment{GuestIP: "172.16.0.2", GatewayIP: "172.16.0.1", Subnet: "172.16.0.0/30"}
 	supervisor := fakeSupervisor{
+		runtime: RuntimeInfo{Network: wantNetwork},
 		start: func(_ context.Context, machine Machine) error {
 			if machine.ID != "vm-test" {
 				t.Errorf("Start() ID = %q, want vm-test", machine.ID)
@@ -130,6 +140,9 @@ func TestServiceCreateAndStart(t *testing.T) {
 	}
 	if machine.State != StateRunning {
 		t.Errorf("State = %q, want %q", machine.State, StateRunning)
+	}
+	if machine.Network != wantNetwork {
+		t.Errorf("Network = %#v, want %#v", machine.Network, wantNetwork)
 	}
 	stored, err := store.Get(machine.ID)
 	if err != nil {

@@ -15,12 +15,6 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 		VCPUs:     1,
 		MemoryMiB: 256,
 		State:     StateStarting,
-		Network: NetworkAssignment{
-			GuestIP:   "172.16.0.2",
-			GatewayIP: "172.16.0.1",
-			Subnet:    "172.16.0.0/30",
-			GuestMAC:  "02:fc:ac:10:00:02",
-		},
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
 	}
@@ -31,11 +25,20 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 	if err := store.Create(machine); !errors.Is(err, ErrAlreadyExists) {
 		t.Fatalf("second Create() error = %v, want ErrAlreadyExists", err)
 	}
+	if _, err := store.Transition(machine.ID, StateRunning, createdAt.Add(time.Second)); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("Transition(running) error = %v, want ErrInvalidTransition", err)
+	}
 
 	runningAt := createdAt.Add(time.Second)
-	running, err := store.Transition(machine.ID, StateRunning, runningAt)
+	runtime := RuntimeInfo{Network: NetworkAssignment{
+		GuestIP:   "172.16.0.2",
+		GatewayIP: "172.16.0.1",
+		Subnet:    "172.16.0.0/30",
+		GuestMAC:  "02:fc:ac:10:00:02",
+	}}
+	running, err := store.Activate(machine.ID, runtime, runningAt)
 	if err != nil {
-		t.Fatalf("Transition() error = %v", err)
+		t.Fatalf("Activate() error = %v", err)
 	}
 	if running.State != StateRunning {
 		t.Errorf("State = %q, want %q", running.State, StateRunning)
@@ -44,9 +47,9 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 		t.Errorf("UpdatedAt = %s, want %s", running.UpdatedAt, runningAt)
 	}
 
-	unchanged, err := store.Transition(machine.ID, StateRunning, runningAt.Add(time.Second))
+	unchanged, err := store.Activate(machine.ID, runtime, runningAt.Add(time.Second))
 	if err != nil {
-		t.Fatalf("idempotent Transition() error = %v", err)
+		t.Fatalf("idempotent Activate() error = %v", err)
 	}
 	if !unchanged.UpdatedAt.Equal(runningAt) {
 		t.Errorf("idempotent transition changed UpdatedAt to %s", unchanged.UpdatedAt)
@@ -63,8 +66,8 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 	if stored.State != StateRunning {
 		t.Errorf("stored State = %q, want %q", stored.State, StateRunning)
 	}
-	if stored.Network != machine.Network {
-		t.Errorf("stored Network = %#v, want %#v", stored.Network, machine.Network)
+	if stored.Network != runtime.Network {
+		t.Errorf("stored Network = %#v, want %#v", stored.Network, runtime.Network)
 	}
 }
 
@@ -93,6 +96,9 @@ func TestMemoryStoreNotFound(t *testing.T) {
 
 	if _, err := store.Get("missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get() error = %v, want ErrNotFound", err)
+	}
+	if _, err := store.Activate("missing", RuntimeInfo{}, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Activate() error = %v, want ErrNotFound", err)
 	}
 	if _, err := store.Transition("missing", StateRunning, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Transition() error = %v, want ErrNotFound", err)

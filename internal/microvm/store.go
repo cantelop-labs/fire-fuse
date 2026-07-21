@@ -19,6 +19,7 @@ type Store interface {
 	Create(Machine) error
 	Get(id string) (Machine, error)
 	List() ([]Machine, error)
+	Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error)
 	Transition(id string, next State, at time.Time) (Machine, error)
 	Fail(id string, failure Failure, at time.Time) (Machine, error)
 }
@@ -76,6 +77,35 @@ func (s *MemoryStore) List() ([]Machine, error) {
 	return machines, nil
 }
 
+// Activate atomically records runtime information and transitions a starting
+// microVM to running.
+func (s *MemoryStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	machine, exists := s.machines[id]
+	if !exists {
+		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if machine.State == StateRunning && machine.Network == runtime.Network {
+		return machine, nil
+	}
+	if !CanTransition(machine.State, StateRunning) {
+		return Machine{}, fmt.Errorf(
+			"%w: %s -> %s",
+			ErrInvalidTransition,
+			machine.State,
+			StateRunning,
+		)
+	}
+
+	machine.State = StateRunning
+	machine.Network = runtime.Network
+	machine.UpdatedAt = at
+	s.machines[id] = machine
+	return machine, nil
+}
+
 func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,6 +116,9 @@ func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, 
 	}
 	if machine.State == next {
 		return machine, nil
+	}
+	if next == StateRunning {
+		return Machine{}, fmt.Errorf("%w: use Activate to enter %s", ErrInvalidTransition, StateRunning)
 	}
 	if !CanTransition(machine.State, next) {
 		return Machine{}, fmt.Errorf(

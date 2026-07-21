@@ -145,7 +145,8 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 		return Machine{}, ErrSupervisorUnavailable
 	}
 
-	if _, err := s.supervisor.Start(ctx, machine); err != nil {
+	runtime, err := s.supervisor.Start(ctx, machine)
+	if err != nil {
 		startErr := classifyRuntimeStartError(err)
 		failed, transitionErr := s.store.Fail(id, Failure{Reason: FailureRuntimeStart}, s.now().UTC())
 		if transitionErr != nil {
@@ -157,7 +158,7 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 		return failed, fmt.Errorf("start microVM runtime: %w", startErr)
 	}
 
-	running, err := s.store.Transition(id, StateRunning, s.now().UTC())
+	running, err := s.store.Activate(id, runtime, s.now().UTC())
 	if err == nil {
 		s.observeRuntimeExit(id)
 		return running, nil
