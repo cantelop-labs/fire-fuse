@@ -47,8 +47,10 @@ curl --request POST http://127.0.0.1:8080/v1/vms \
 
 The request waits for Firecracker's API socket, configures the guest, and issues
 `InstanceStart`. On success, the API returns `202 Accepted` with a record in the
-`running` state. Records are held only in memory and are lost when fire-fuse
-restarts.
+`running` state. The record includes the guest-visible assignment as a `network`
+object with `guest_ip`, `gateway_ip`, `subnet`, and `guest_mac` fields. Records
+without an assignment omit that object. Records are held only in memory and are
+lost when fire-fuse restarts.
 
 Creation errors use stable categories: malformed specifications return
 `invalid_request`, missing profiles return `unknown_profile`, and Firecracker

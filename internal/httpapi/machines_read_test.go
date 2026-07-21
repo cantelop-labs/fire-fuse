@@ -27,7 +27,18 @@ func (l readerLifecycle) List() ([]microvm.Machine, error) {
 
 func TestGetMachine(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
-	want := microvm.Machine{ID: "vm-test", State: microvm.StateStarting, CreatedAt: now, UpdatedAt: now}
+	want := microvm.Machine{
+		ID:    "vm-test",
+		State: microvm.StateRunning,
+		Network: microvm.NetworkAssignment{
+			GuestIP:   "172.16.0.2",
+			GatewayIP: "172.16.0.1",
+			Subnet:    "172.16.0.0/30",
+			GuestMAC:  "02:fc:ac:10:00:02",
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
 	var receivedID string
 	handler := NewHandler(readerLifecycle{
 		get: func(id string) (microvm.Machine, error) {
@@ -47,8 +58,9 @@ func TestGetMachine(t *testing.T) {
 	if receivedID != "vm-test" {
 		t.Errorf("Get() ID = %q, want vm-test", receivedID)
 	}
-	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) {
-		t.Errorf("body = %s, want machine ID", body)
+	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) ||
+		!strings.Contains(body, `"guest_ip":"172.16.0.2"`) {
+		t.Errorf("body = %s, want machine ID and guest IP", body)
 	}
 }
 
@@ -89,7 +101,16 @@ func TestListMachines(t *testing.T) {
 		get: func(string) (microvm.Machine, error) { return microvm.Machine{}, microvm.ErrNotFound },
 		list: func() ([]microvm.Machine, error) {
 			return []microvm.Machine{
-				{ID: "vm-a", State: microvm.StateRunning},
+				{
+					ID:    "vm-a",
+					State: microvm.StateRunning,
+					Network: microvm.NetworkAssignment{
+						GuestIP:   "172.16.0.2",
+						GatewayIP: "172.16.0.1",
+						Subnet:    "172.16.0.0/30",
+						GuestMAC:  "02:fc:ac:10:00:02",
+					},
+				},
 				{ID: "vm-b", State: microvm.StateStarting},
 			}, nil
 		},
@@ -104,8 +125,10 @@ func TestListMachines(t *testing.T) {
 	}
 	if body := recorder.Body.String(); !strings.Contains(body, `"items":[`) ||
 		!strings.Contains(body, `"id":"vm-a"`) ||
-		!strings.Contains(body, `"id":"vm-b"`) {
-		t.Errorf("body = %s, want both machines in an items array", body)
+		!strings.Contains(body, `"id":"vm-b"`) ||
+		!strings.Contains(body, `"network":{"guest_ip":"172.16.0.2"`) ||
+		strings.Count(body, `"network":`) != 1 {
+		t.Errorf("body = %s, want both machines and only vm-a's network assignment", body)
 	}
 }
 

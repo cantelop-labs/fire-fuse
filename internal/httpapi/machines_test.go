@@ -38,6 +38,12 @@ func TestCreateMachine(t *testing.T) {
 		VCPUs:     2,
 		MemoryMiB: 512,
 		State:     microvm.StateRunning,
+		Network: microvm.NetworkAssignment{
+			GuestIP:   "172.16.0.2",
+			GatewayIP: "172.16.0.1",
+			Subnet:    "172.16.0.0/30",
+			GuestMAC:  "02:fc:ac:10:00:02",
+		},
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -69,8 +75,10 @@ func TestCreateMachine(t *testing.T) {
 	if got, want := recorder.Header().Get("Content-Type"), "application/json"; got != want {
 		t.Errorf("Content-Type = %q, want %q", got, want)
 	}
-	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) || !strings.Contains(body, `"state":"running"`) {
-		t.Errorf("body = %s, want machine ID and running state", body)
+	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) ||
+		!strings.Contains(body, `"state":"running"`) ||
+		!strings.Contains(body, `"network":{"guest_ip":"172.16.0.2","gateway_ip":"172.16.0.1","subnet":"172.16.0.0/30","guest_mac":"02:fc:ac:10:00:02"}`) {
+		t.Errorf("body = %s, want machine identity, running state, and network assignment", body)
 	}
 }
 

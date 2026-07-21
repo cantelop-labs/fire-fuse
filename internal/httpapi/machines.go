@@ -25,9 +25,17 @@ type machineResponse struct {
 	VCPUs     int              `json:"vcpus"`
 	MemoryMiB int              `json:"memory_mib"`
 	State     microvm.State    `json:"state"`
+	Network   *networkResponse `json:"network,omitempty"`
 	Failure   *failureResponse `json:"failure,omitempty"`
 	CreatedAt time.Time        `json:"created_at"`
 	UpdatedAt time.Time        `json:"updated_at"`
+}
+
+type networkResponse struct {
+	GuestIP   string `json:"guest_ip"`
+	GatewayIP string `json:"gateway_ip"`
+	Subnet    string `json:"subnet"`
+	GuestMAC  string `json:"guest_mac"`
 }
 
 type failureResponse struct {
@@ -164,6 +172,14 @@ func newMachineResponse(machine microvm.Machine) machineResponse {
 		State:     machine.State,
 		CreatedAt: machine.CreatedAt,
 		UpdatedAt: machine.UpdatedAt,
+	}
+	if machine.Network != (microvm.NetworkAssignment{}) {
+		response.Network = &networkResponse{
+			GuestIP:   machine.Network.GuestIP,
+			GatewayIP: machine.Network.GatewayIP,
+			Subnet:    machine.Network.Subnet,
+			GuestMAC:  machine.Network.GuestMAC,
+		}
 	}
 	if machine.Failure.Reason == "" {
 		return response
