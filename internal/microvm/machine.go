@@ -35,6 +35,16 @@ type Failure struct {
 	RuntimeExit RuntimeExit
 }
 
+// NetworkAssignment contains the guest-visible identity of a microVM network
+// interface. Host implementation details such as the TAP name remain owned by
+// the runtime supervisor.
+type NetworkAssignment struct {
+	GuestIP   string
+	GatewayIP string
+	Subnet    string
+	GuestMAC  string
+}
+
 // Machine is fire-fuse's stored view of one microVM. It contains desired
 // configuration, lifecycle state, and only runtime diagnostics safe for API
 // callers; host paths and raw process errors remain supervisor-owned.
@@ -44,6 +54,7 @@ type Machine struct {
 	VCPUs     int
 	MemoryMiB int
 	State     State
+	Network   NetworkAssignment
 	Failure   Failure
 	CreatedAt time.Time
 	UpdatedAt time.Time

@@ -15,6 +15,12 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 		VCPUs:     1,
 		MemoryMiB: 256,
 		State:     StateStarting,
+		Network: NetworkAssignment{
+			GuestIP:   "172.16.0.2",
+			GatewayIP: "172.16.0.1",
+			Subnet:    "172.16.0.0/30",
+			GuestMAC:  "02:fc:ac:10:00:02",
+		},
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
 	}
@@ -56,6 +62,9 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 	}
 	if stored.State != StateRunning {
 		t.Errorf("stored State = %q, want %q", stored.State, StateRunning)
+	}
+	if stored.Network != machine.Network {
+		t.Errorf("stored Network = %#v, want %#v", stored.Network, machine.Network)
 	}
 }
 
