@@ -40,6 +40,7 @@ type Config struct {
 // NetworkConfig contains host-owned tools and address space for microVM links.
 type NetworkConfig struct {
 	IPBin       string `json:"ip_bin"`
+	IPTablesBin string `json:"iptables_bin"`
 	AddressPool string `json:"address_pool"`
 }
 
@@ -93,6 +94,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := validateAbsolutePath("network.ip_bin", c.Network.IPBin); err != nil {
+		return err
+	}
+	if err := validateAbsolutePath("network.iptables_bin", c.Network.IPTablesBin); err != nil {
 		return err
 	}
 	if err := validateAddressPool(c.Network.AddressPool); err != nil {

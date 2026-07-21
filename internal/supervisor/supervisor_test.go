@@ -558,6 +558,7 @@ func testConfig() config.Config {
 		RuntimeDir:     "/runtime",
 		Network: config.NetworkConfig{
 			IPBin:       "/usr/sbin/ip",
+			IPTablesBin: "/usr/sbin/iptables",
 			AddressPool: "172.16.0.0/16",
 		},
 		Profiles: map[string]config.Profile{

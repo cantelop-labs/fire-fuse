@@ -6,6 +6,7 @@
   "runtime_dir": "/var/lib/fire-fuse",
   "network": {
     "ip_bin": "/usr/sbin/ip",
+    "iptables_bin": "/usr/sbin/iptables",
     "address_pool": "172.16.0.0/16"
   },
   "profiles": {

@@ -18,6 +18,7 @@ func TestLoad(t *testing.T) {
   "runtime_dir": "/var/lib/fire-fuse",
   "network": {
     "ip_bin": "/usr/sbin/ip",
+    "iptables_bin": "/usr/sbin/iptables",
     "address_pool": "172.16.0.0/16"
   },
   "profiles": {
@@ -39,7 +40,9 @@ func TestLoad(t *testing.T) {
 	if cfg.FirecrackerBin != "/usr/local/bin/firecracker" {
 		t.Errorf("FirecrackerBin = %q", cfg.FirecrackerBin)
 	}
-	if cfg.Network.IPBin != "/usr/sbin/ip" || cfg.Network.AddressPool != "172.16.0.0/16" {
+	if cfg.Network.IPBin != "/usr/sbin/ip" ||
+		cfg.Network.IPTablesBin != "/usr/sbin/iptables" ||
+		cfg.Network.AddressPool != "172.16.0.0/16" {
 		t.Errorf("Network = %#v", cfg.Network)
 	}
 	profile, err := cfg.GetProfile("ubuntu-24")
@@ -76,6 +79,8 @@ func TestValidate(t *testing.T) {
 		{name: "unclean runtime directory", change: func(c *Config) { c.RuntimeDir = "/var/lib/../fire-fuse" }},
 		{name: "missing ip binary", change: func(c *Config) { c.Network.IPBin = "" }},
 		{name: "relative ip binary", change: func(c *Config) { c.Network.IPBin = "sbin/ip" }},
+		{name: "missing iptables binary", change: func(c *Config) { c.Network.IPTablesBin = "" }},
+		{name: "relative iptables binary", change: func(c *Config) { c.Network.IPTablesBin = "sbin/iptables" }},
 		{name: "malformed address pool", change: func(c *Config) { c.Network.AddressPool = "not-a-cidr" }},
 		{name: "noncanonical address pool", change: func(c *Config) { c.Network.AddressPool = "172.16.0.1/24" }},
 		{name: "small address pool", change: func(c *Config) { c.Network.AddressPool = "172.16.0.0/31" }},
@@ -136,6 +141,7 @@ func validConfig() Config {
 		RuntimeDir:     "/var/lib/fire-fuse",
 		Network: NetworkConfig{
 			IPBin:       "/usr/sbin/ip",
+			IPTablesBin: "/usr/sbin/iptables",
 			AddressPool: "172.16.0.0/16",
 		},
 		Profiles: map[string]Profile{
