@@ -94,12 +94,26 @@ func (s *Service) CreateAndStart(ctx context.Context, spec CreateSpec) (Machine,
 
 // Get returns one microVM by ID.
 func (s *Service) Get(id string) (Machine, error) {
-	return s.store.Get(id)
+	machine, err := s.store.Get(id)
+	if err != nil {
+		return Machine{}, err
+	}
+	return s.reconcileRuntime(machine)
 }
 
 // List returns all known microVMs in the store's stable order.
 func (s *Service) List() ([]Machine, error) {
-	return s.store.List()
+	machines, err := s.store.List()
+	if err != nil {
+		return nil, err
+	}
+	for i, machine := range machines {
+		machines[i], err = s.reconcileRuntime(machine)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return machines, nil
 }
 
 // Start asks the supervisor to start a recorded microVM and persists the result.
@@ -213,6 +227,31 @@ func (s *Service) TerminateAll(ctx context.Context) error {
 		terminationErrors = append(terminationErrors, err)
 	}
 	return errors.Join(terminationErrors...)
+}
+
+func (s *Service) reconcileRuntime(machine Machine) (Machine, error) {
+	if machine.State != StateRunning || s.supervisor == nil || s.supervisor.IsRunning(machine.ID) {
+		return machine, nil
+	}
+
+	// Reread after checking the process because a concurrent termination may
+	// have advanced the record while IsRunning waited for the supervisor lock.
+	latest, err := s.store.Get(machine.ID)
+	if err != nil {
+		return Machine{}, err
+	}
+	if latest.State != StateRunning {
+		return latest, nil
+	}
+
+	failed, err := s.store.Transition(machine.ID, StateFailed, s.now().UTC())
+	if errors.Is(err, ErrInvalidTransition) {
+		return s.store.Get(machine.ID)
+	}
+	if err != nil {
+		return Machine{}, fmt.Errorf("mark exited microVM failed: %w", err)
+	}
+	return failed, nil
 }
 
 func wrapCleanupError(err error) error {

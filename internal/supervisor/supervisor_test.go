@@ -114,6 +114,9 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if !client.closed {
 		t.Error("API client idle connections were not closed")
 	}
+	if !supervisor.IsRunning(machine.ID) {
+		t.Error("IsRunning() = false after successful start")
+	}
 
 	if err := supervisor.Start(context.Background(), machine); err != nil {
 		t.Fatalf("second Start() error = %v", err)
@@ -127,11 +130,33 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if process.stopCalls != 1 || cleaned != 1 {
 		t.Errorf("stop calls = %d, cleanup calls = %d", process.stopCalls, cleaned)
 	}
+	if supervisor.IsRunning(machine.ID) {
+		t.Error("IsRunning() = true after stop")
+	}
 	if err := supervisor.Stop(context.Background(), machine); err != nil {
 		t.Fatalf("second Stop() error = %v", err)
 	}
 	if process.stopCalls != 1 || cleaned != 1 {
 		t.Errorf("idempotent Stop changed counts to %d/%d", process.stopCalls, cleaned)
+	}
+}
+
+func TestSupervisorDetectsUnexpectedProcessExit(t *testing.T) {
+	process := newFakeProcess()
+	supervisor := newSupervisor(testConfig(), dependencies{
+		newLayout: firecracker.NewJailLayout,
+		prepare:   func(firecracker.JailLayout, string, string, int, int) error { return nil },
+		cleanup:   func(firecracker.JailLayout) error { return nil },
+		launch:    func(context.Context, firecracker.JailLayout) (managedProcess, error) { return process, nil },
+		newClient: func(string) (bootClient, error) { return &fakeBootClient{}, nil },
+	})
+
+	if err := supervisor.Start(context.Background(), testMachine()); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	close(process.done)
+	if supervisor.IsRunning(testMachine().ID) {
+		t.Error("IsRunning() = true after unexpected process exit")
 	}
 }
 

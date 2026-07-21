@@ -198,6 +198,22 @@ func (s *Supervisor) Stop(ctx context.Context, machine microvm.Machine) error {
 	)
 }
 
+// IsRunning reports whether an ID has a tracked process that has not exited.
+func (s *Supervisor) IsRunning(id string) bool {
+	s.slotsMu.Lock()
+	slot, exists := s.slots[id]
+	s.slotsMu.Unlock()
+	if !exists {
+		return false
+	}
+
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	return slot.instance != nil &&
+		slot.instance.process != nil &&
+		!processExited(slot.instance.process)
+}
+
 func (s *Supervisor) rollback(
 	slot *operationSlot,
 	process managedProcess,

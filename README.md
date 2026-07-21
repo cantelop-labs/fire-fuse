@@ -49,6 +49,10 @@ curl http://127.0.0.1:8080/v1/vms
 curl http://127.0.0.1:8080/v1/vms/VM_ID
 ```
 
+Inspection also reconciles runtime liveness: if a tracked Firecracker process
+has exited, its stored state changes from `running` to `failed`. The jail remains
+owned by that record until DELETE or service shutdown cleans it up.
+
 Terminate a record by ID:
 
 ```sh

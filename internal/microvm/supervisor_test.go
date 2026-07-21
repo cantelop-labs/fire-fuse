@@ -8,8 +8,9 @@ import (
 )
 
 type fakeSupervisor struct {
-	start func(context.Context, Machine) error
-	stop  func(context.Context, Machine) error
+	start     func(context.Context, Machine) error
+	stop      func(context.Context, Machine) error
+	isRunning func(string) bool
 }
 
 type failRunningStore struct {
@@ -30,6 +31,13 @@ func (s fakeSupervisor) Start(ctx context.Context, machine Machine) error {
 
 func (s fakeSupervisor) Stop(ctx context.Context, machine Machine) error {
 	return s.stop(ctx, machine)
+}
+
+func (s fakeSupervisor) IsRunning(id string) bool {
+	if s.isRunning == nil {
+		return true
+	}
+	return s.isRunning(id)
 }
 
 func TestServiceStart(t *testing.T) {
@@ -105,6 +113,71 @@ func TestServiceCreateAndStart(t *testing.T) {
 	}
 	if stored != machine {
 		t.Errorf("stored machine = %#v, want %#v", stored, machine)
+	}
+}
+
+func TestServiceGetMarksExitedRuntimeFailed(t *testing.T) {
+	store := NewMemoryStore()
+	running := Machine{ID: "vm-exited", State: StateRunning}
+	if err := store.Create(running); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	supervisor := fakeSupervisor{
+		start:     func(context.Context, Machine) error { return nil },
+		stop:      func(context.Context, Machine) error { return nil },
+		isRunning: func(string) bool { return false },
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+
+	machine, err := service.Get(running.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if machine.State != StateFailed {
+		t.Errorf("State = %q, want %q", machine.State, StateFailed)
+	}
+	stored, err := store.Get(running.ID)
+	if err != nil {
+		t.Fatalf("store.Get() error = %v", err)
+	}
+	if stored.State != StateFailed {
+		t.Errorf("stored State = %q, want %q", stored.State, StateFailed)
+	}
+}
+
+func TestServiceListReconcilesOnlyExitedRuntimes(t *testing.T) {
+	store := NewMemoryStore()
+	for _, machine := range []Machine{
+		{ID: "vm-alive", State: StateRunning},
+		{ID: "vm-exited", State: StateRunning},
+		{ID: "vm-terminated", State: StateTerminated},
+	} {
+		if err := store.Create(machine); err != nil {
+			t.Fatalf("Create(%s) error = %v", machine.ID, err)
+		}
+	}
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error { return nil },
+		stop:  func(context.Context, Machine) error { return nil },
+		isRunning: func(id string) bool {
+			return id == "vm-alive"
+		},
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+
+	machines, err := service.List()
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	wantStates := map[string]State{
+		"vm-alive":      StateRunning,
+		"vm-exited":     StateFailed,
+		"vm-terminated": StateTerminated,
+	}
+	for _, machine := range machines {
+		if machine.State != wantStates[machine.ID] {
+			t.Errorf("%s State = %q, want %q", machine.ID, machine.State, wantStates[machine.ID])
+		}
 	}
 }
 
