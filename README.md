@@ -110,8 +110,9 @@ assign jail ownership to the configured UID/GID before opening the HTTP listener
 
 The Firecracker package contains a tested HTTP client pinned to a Unix domain
 socket. It handles JSON requests and bounded API error responses, but typed
-commands now cover machine resources, boot source, a writable root drive, and
-`InstanceStart`. Networking is intentionally not part of the boot sequence yet.
+commands now cover machine resources, boot source, a writable root drive, an
+optional network interface, and `InstanceStart`. When supplied, the interface is
+attached to an existing host TAP device immediately before the VM is started.
 
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` stops
 accepting HTTP work, then concurrently terminates every tracked microVM. HTTP
@@ -122,4 +123,4 @@ The service does not configure host networking yet.
 The networking package now defines a tested TAP lifecycle boundary. It derives
 15-byte-safe interface names from VM IDs, assigns the configured jail identity,
 brings links up, rolls back partial creation, and treats missing-device deletion
-as success. It is not connected to Firecracker boot yet.
+as success. The supervisor does not connect TAP creation to Firecracker boot yet.
