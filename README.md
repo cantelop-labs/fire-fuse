@@ -132,4 +132,6 @@ Firecracker before boot. Termination and failed starts delete the TAP before
 releasing its address and jail. It appends a static Linux `ip=` argument so a
 kernel built with IP autoconfiguration support assigns the guest address and
 uses the host TAP address as its gateway. Host forwarding and NAT are not
-implemented yet.
+connected to the VM lifecycle yet. The networking package now has a transactional
+iptables boundary that can add outbound, established-return, and masquerade rules
+for one guest, then remove those exact rules in reverse order.
