@@ -93,7 +93,7 @@ func getMachine(reader Reader) http.HandlerFunc {
 
 func terminateMachine(terminator Terminator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		machine, err := terminator.Terminate(r.PathValue("id"))
+		machine, err := terminator.Terminate(r.Context(), r.PathValue("id"))
 		if errors.Is(err, microvm.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "microVM not found")
 			return

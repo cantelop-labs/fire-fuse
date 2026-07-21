@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/stepandel/fire-fuse/internal/microvm"
@@ -20,7 +21,7 @@ type Reader interface {
 
 // Terminator is the lifecycle behavior needed by the terminate endpoint.
 type Terminator interface {
-	Terminate(id string) (microvm.Machine, error)
+	Terminate(ctx context.Context, id string) (microvm.Machine, error)
 }
 
 // Lifecycle is the complete microVM behavior currently exposed over HTTP.

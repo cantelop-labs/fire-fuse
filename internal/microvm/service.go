@@ -35,7 +35,7 @@ func NewService(store Store) *Service {
 	return newService(store, nil, time.Now, randomID)
 }
 
-// NewServiceWithSupervisor builds a lifecycle service that can start runtimes.
+// NewServiceWithSupervisor builds a lifecycle service that can manage runtimes.
 func NewServiceWithSupervisor(store Store, supervisor Supervisor) *Service {
 	return newService(store, supervisor, time.Now, randomID)
 }
@@ -79,6 +79,16 @@ func (s *Service) Create(spec CreateSpec) (Machine, error) {
 	}
 
 	return machine, nil
+}
+
+// CreateAndStart records a microVM and starts its runtime.
+func (s *Service) CreateAndStart(ctx context.Context, spec CreateSpec) (Machine, error) {
+	machine, err := s.Create(spec)
+	if err != nil {
+		return Machine{}, err
+	}
+
+	return s.Start(ctx, machine.ID)
 }
 
 // Get returns one microVM by ID.
@@ -129,38 +139,44 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 
 // Terminate moves a microVM through stopping to terminated.
 //
-// The operation is idempotent. Supervisor cleanup is not invoked here yet; it
-// will be inserted between the two transitions with the concrete runtime.
-func (s *Service) Terminate(id string) (Machine, error) {
+// The operation is idempotent. A runtime cleanup failure leaves the machine in
+// stopping so a later request can retry it.
+func (s *Service) Terminate(ctx context.Context, id string) (Machine, error) {
 	for {
 		machine, err := s.store.Get(id)
 		if err != nil {
 			return Machine{}, fmt.Errorf("retrieve microVM for termination: %w", err)
 		}
 
-		var next State
 		switch machine.State {
 		case StateStarting, StateRunning, StateFailed:
-			next = StateStopping
+			machine, err = s.store.Transition(id, StateStopping, s.now().UTC())
+			if errors.Is(err, ErrInvalidTransition) {
+				continue
+			}
+			if err != nil {
+				return Machine{}, fmt.Errorf("mark microVM %s: %w", StateStopping, err)
+			}
+			continue
 		case StateStopping:
-			next = StateTerminated
+			if s.supervisor != nil {
+				if err := s.supervisor.Stop(ctx, machine); err != nil {
+					return machine, fmt.Errorf("stop microVM runtime: %w", err)
+				}
+			}
+
+			machine, err = s.store.Transition(id, StateTerminated, s.now().UTC())
+			if errors.Is(err, ErrInvalidTransition) {
+				continue
+			}
+			if err != nil {
+				return Machine{}, fmt.Errorf("mark microVM %s: %w", StateTerminated, err)
+			}
+			return machine, nil
 		case StateTerminated:
 			return machine, nil
 		default:
 			return Machine{}, fmt.Errorf("%w: cannot terminate from %s", ErrInvalidTransition, machine.State)
-		}
-
-		machine, err = s.store.Transition(id, next, s.now().UTC())
-		if errors.Is(err, ErrInvalidTransition) {
-			// Another request advanced the same machine after our read. Reread
-			// its state and continue from the newer position.
-			continue
-		}
-		if err != nil {
-			return Machine{}, fmt.Errorf("mark microVM %s: %w", next, err)
-		}
-		if machine.State == StateTerminated {
-			return machine, nil
 		}
 	}
 }

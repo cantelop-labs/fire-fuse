@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,27 +13,31 @@ import (
 
 type terminatorLifecycle struct {
 	readerLifecycle
-	terminate func(string) (microvm.Machine, error)
+	terminate func(context.Context, string) (microvm.Machine, error)
 }
 
-func (l terminatorLifecycle) Terminate(id string) (microvm.Machine, error) {
-	return l.terminate(id)
+func (l terminatorLifecycle) Terminate(ctx context.Context, id string) (microvm.Machine, error) {
+	return l.terminate(ctx, id)
 }
 
 func TestTerminateMachine(t *testing.T) {
 	var receivedID string
+	requestContext := context.WithValue(context.Background(), contextKey{}, "request")
 	handler := NewHandler(terminatorLifecycle{
 		readerLifecycle: readerLifecycle{
 			get:  func(string) (microvm.Machine, error) { return microvm.Machine{}, microvm.ErrNotFound },
 			list: func() ([]microvm.Machine, error) { return nil, nil },
 		},
-		terminate: func(id string) (microvm.Machine, error) {
+		terminate: func(ctx context.Context, id string) (microvm.Machine, error) {
+			if ctx != requestContext {
+				t.Errorf("Terminate() context was not the request context")
+			}
 			receivedID = id
 			return microvm.Machine{ID: id, State: microvm.StateTerminated}, nil
 		},
 	})
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodDelete, "/v1/vms/vm-test", nil)
+	request := httptest.NewRequest(http.MethodDelete, "/v1/vms/vm-test", nil).WithContext(requestContext)
 
 	handler.ServeHTTP(recorder, request)
 
@@ -66,7 +71,7 @@ func TestTerminateMachineMapsErrors(t *testing.T) {
 					get:  func(string) (microvm.Machine, error) { return microvm.Machine{}, microvm.ErrNotFound },
 					list: func() ([]microvm.Machine, error) { return nil, nil },
 				},
-				terminate: func(string) (microvm.Machine, error) {
+				terminate: func(context.Context, string) (microvm.Machine, error) {
 					return microvm.Machine{}, test.err
 				},
 			})
@@ -84,3 +89,5 @@ func TestTerminateMachineMapsErrors(t *testing.T) {
 		})
 	}
 }
+
+type contextKey struct{}

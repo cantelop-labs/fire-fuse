@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ func (f creatorFunc) List() ([]microvm.Machine, error) {
 	return []microvm.Machine{}, nil
 }
 
-func (f creatorFunc) Terminate(string) (microvm.Machine, error) {
+func (f creatorFunc) Terminate(context.Context, string) (microvm.Machine, error) {
 	return microvm.Machine{}, microvm.ErrNotFound
 }
 

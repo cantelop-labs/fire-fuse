@@ -63,6 +63,139 @@ func TestServiceStart(t *testing.T) {
 	}
 }
 
+func TestServiceCreateAndStart(t *testing.T) {
+	store := NewMemoryStore()
+	now := time.Date(2026, time.July, 20, 20, 0, 0, 0, time.UTC)
+	supervisor := fakeSupervisor{
+		start: func(_ context.Context, machine Machine) error {
+			if machine.ID != "vm-test" {
+				t.Errorf("Start() ID = %q, want vm-test", machine.ID)
+			}
+			if machine.State != StateStarting {
+				t.Errorf("Start() State = %q, want %q", machine.State, StateStarting)
+			}
+			return nil
+		},
+		stop: func(context.Context, Machine) error {
+			t.Fatal("Stop() called during successful creation")
+			return nil
+		},
+	}
+	service := newService(
+		store,
+		supervisor,
+		func() time.Time { return now },
+		func() (string, error) { return "vm-test", nil },
+	)
+
+	machine, err := service.CreateAndStart(context.Background(), CreateSpec{
+		Profile:   "ubuntu-24",
+		VCPUs:     2,
+		MemoryMiB: 512,
+	})
+	if err != nil {
+		t.Fatalf("CreateAndStart() error = %v", err)
+	}
+	if machine.State != StateRunning {
+		t.Errorf("State = %q, want %q", machine.State, StateRunning)
+	}
+	stored, err := store.Get(machine.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if stored != machine {
+		t.Errorf("stored machine = %#v, want %#v", stored, machine)
+	}
+}
+
+func TestServiceTerminateStopsRuntimeWhileStopping(t *testing.T) {
+	store := NewMemoryStore()
+	running := Machine{ID: "vm-test", State: StateRunning}
+	if err := store.Create(running); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	stopCalls := 0
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error {
+			t.Fatal("Start() called during termination")
+			return nil
+		},
+		stop: func(_ context.Context, machine Machine) error {
+			stopCalls++
+			if machine.State != StateStopping {
+				t.Errorf("Stop() machine State = %q, want %q", machine.State, StateStopping)
+			}
+			stored, err := store.Get(machine.ID)
+			if err != nil {
+				t.Fatalf("Get() during Stop() error = %v", err)
+			}
+			if stored.State != StateStopping {
+				t.Errorf("stored State during Stop() = %q, want %q", stored.State, StateStopping)
+			}
+			return nil
+		},
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+
+	machine, err := service.Terminate(context.Background(), running.ID)
+	if err != nil {
+		t.Fatalf("Terminate() error = %v", err)
+	}
+	if machine.State != StateTerminated {
+		t.Errorf("State = %q, want %q", machine.State, StateTerminated)
+	}
+	if stopCalls != 1 {
+		t.Errorf("Stop() calls = %d, want 1", stopCalls)
+	}
+}
+
+func TestServiceTerminateRetriesRuntimeCleanup(t *testing.T) {
+	store := NewMemoryStore()
+	running := Machine{ID: "vm-test", State: StateRunning}
+	if err := store.Create(running); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	wantErr := errors.New("jailer still running")
+	stopCalls := 0
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error { return nil },
+		stop: func(context.Context, Machine) error {
+			stopCalls++
+			if stopCalls == 1 {
+				return wantErr
+			}
+			return nil
+		},
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+
+	stopping, err := service.Terminate(context.Background(), running.ID)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("first Terminate() error = %v, want cleanup error", err)
+	}
+	if stopping.State != StateStopping {
+		t.Errorf("first State = %q, want %q", stopping.State, StateStopping)
+	}
+	stored, getErr := store.Get(running.ID)
+	if getErr != nil {
+		t.Fatalf("Get() error = %v", getErr)
+	}
+	if stored.State != StateStopping {
+		t.Errorf("stored State after failure = %q, want %q", stored.State, StateStopping)
+	}
+
+	terminated, err := service.Terminate(context.Background(), running.ID)
+	if err != nil {
+		t.Fatalf("second Terminate() error = %v", err)
+	}
+	if terminated.State != StateTerminated {
+		t.Errorf("second State = %q, want %q", terminated.State, StateTerminated)
+	}
+	if stopCalls != 2 {
+		t.Errorf("Stop() calls = %d, want 2", stopCalls)
+	}
+}
+
 func TestServiceStartMarksRuntimeFailure(t *testing.T) {
 	store := NewMemoryStore()
 	starting := Machine{ID: "vm-test", State: StateStarting}

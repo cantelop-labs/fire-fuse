@@ -1,6 +1,7 @@
 package microvm
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -125,7 +126,7 @@ func TestServiceTerminate(t *testing.T) {
 		func() (string, error) { return "unused", nil },
 	)
 
-	terminated, err := service.Terminate("vm-test")
+	terminated, err := service.Terminate(context.Background(), "vm-test")
 	if err != nil {
 		t.Fatalf("Terminate() error = %v", err)
 	}
@@ -136,7 +137,7 @@ func TestServiceTerminate(t *testing.T) {
 		t.Errorf("UpdatedAt = %s, want %s", terminated.UpdatedAt, transitionTimes[1])
 	}
 
-	again, err := service.Terminate("vm-test")
+	again, err := service.Terminate(context.Background(), "vm-test")
 	if err != nil {
 		t.Fatalf("second Terminate() error = %v", err)
 	}
@@ -164,7 +165,7 @@ func TestServiceTerminateResumesStoppingMachine(t *testing.T) {
 		func() (string, error) { return "unused", nil },
 	)
 
-	machine, err := service.Terminate("vm-test")
+	machine, err := service.Terminate(context.Background(), "vm-test")
 	if err != nil {
 		t.Fatalf("Terminate() error = %v", err)
 	}
@@ -179,7 +180,7 @@ func TestServiceTerminateResumesStoppingMachine(t *testing.T) {
 func TestServiceTerminateNotFound(t *testing.T) {
 	service := NewService(NewMemoryStore())
 
-	if _, err := service.Terminate("missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := service.Terminate(context.Background(), "missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Terminate() error = %v, want ErrNotFound", err)
 	}
 }
@@ -200,7 +201,7 @@ func TestServiceTerminateIsConcurrentAndIdempotent(t *testing.T) {
 		go func() {
 			callersReady.Done()
 			<-start
-			_, err := service.Terminate("vm-test")
+			_, err := service.Terminate(context.Background(), "vm-test")
 			errorsByCaller <- err
 		}()
 	}
