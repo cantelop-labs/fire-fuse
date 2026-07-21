@@ -118,3 +118,8 @@ accepting HTTP work, then concurrently terminates every tracked microVM. HTTP
 draining and runtime cleanup share a five-second deadline.
 
 The service does not configure host networking yet.
+
+The networking package now defines a tested TAP lifecycle boundary. It derives
+15-byte-safe interface names from VM IDs, assigns the configured jail identity,
+brings links up, rolls back partial creation, and treats missing-device deletion
+as success. It is not connected to Firecracker boot yet.

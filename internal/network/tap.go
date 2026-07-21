@@ -1,0 +1,137 @@
+// Package network manages host networking resources owned by microVMs.
+package network
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	linuxInterfaceNameMax = 15
+	tapNamePrefix         = "ff"
+	tapRollbackTimeout    = 5 * time.Second
+)
+
+var (
+	ErrInvalidTAPConfig = errors.New("invalid TAP manager configuration")
+	ErrInvalidVMID      = errors.New("invalid microVM ID")
+	ErrTAPNotFound      = errors.New("TAP device not found")
+	vmIDPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
+)
+
+type commandRunner func(context.Context, string, ...string) error
+
+// TAPManager creates and removes Linux TAP devices using iproute2.
+type TAPManager struct {
+	ipBin string
+	run   commandRunner
+}
+
+// NewTAPManager constructs a production TAP manager.
+func NewTAPManager(ipBin string) (*TAPManager, error) {
+	return newTAPManager(ipBin, runCommand)
+}
+
+func newTAPManager(ipBin string, run commandRunner) (*TAPManager, error) {
+	if !filepath.IsAbs(ipBin) || filepath.Clean(ipBin) != ipBin || ipBin == string(filepath.Separator) {
+		return nil, fmt.Errorf("%w: ip binary must be a clean absolute file path", ErrInvalidTAPConfig)
+	}
+	if run == nil {
+		return nil, fmt.Errorf("%w: command runner is required", ErrInvalidTAPConfig)
+	}
+	return &TAPManager{ipBin: ipBin, run: run}, nil
+}
+
+// TAPName derives a stable Linux interface name without embedding caller text.
+func TAPName(vmID string) (string, error) {
+	if !vmIDPattern.MatchString(vmID) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidVMID, vmID)
+	}
+	digest := sha256.Sum256([]byte(vmID))
+	encoded := hex.EncodeToString(digest[:])
+	name := tapNamePrefix + encoded[:linuxInterfaceNameMax-len(tapNamePrefix)]
+	return name, nil
+}
+
+// Create creates an owned TAP device and brings its link up.
+func (m *TAPManager) Create(ctx context.Context, vmID string, uid, gid int) (string, error) {
+	name, err := TAPName(vmID)
+	if err != nil {
+		return "", err
+	}
+	if uid < 1 || gid < 1 {
+		return "", fmt.Errorf("%w: TAP owner must use a non-root UID and GID", ErrInvalidTAPConfig)
+	}
+
+	if err := m.run(
+		ctx,
+		m.ipBin,
+		"tuntap", "add", "dev", name, "mode", "tap",
+		"user", strconv.Itoa(uid), "group", strconv.Itoa(gid),
+	); err != nil {
+		return "", fmt.Errorf("create TAP %s: %w", name, err)
+	}
+	if err := m.run(ctx, m.ipBin, "link", "set", "dev", name, "up"); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tapRollbackTimeout)
+		defer cancel()
+		cleanupErr := m.Delete(rollbackCtx, vmID)
+		return "", errors.Join(
+			fmt.Errorf("bring TAP %s up: %w", name, err),
+			wrapCleanupError(cleanupErr),
+		)
+	}
+	return name, nil
+}
+
+// Delete removes the TAP derived from a VM ID. Missing devices are successful.
+func (m *TAPManager) Delete(ctx context.Context, vmID string) error {
+	name, err := TAPName(vmID)
+	if err != nil {
+		return err
+	}
+	if err := m.run(ctx, m.ipBin, "link", "delete", "dev", name); err != nil {
+		if errors.Is(err, ErrTAPNotFound) {
+			return nil
+		}
+		return fmt.Errorf("delete TAP %s: %w", name, err)
+	}
+	return nil
+}
+
+func runCommand(ctx context.Context, name string, args ...string) error {
+	command := exec.CommandContext(ctx, name, args...)
+	command.Env = append(os.Environ(), "LC_ALL=C")
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if err := command.Run(); err != nil {
+		detail := strings.TrimSpace(output.String())
+		wrapped := fmt.Errorf("run %s: %w", filepath.Base(name), err)
+		if detail != "" {
+			wrapped = fmt.Errorf("%w: %s", wrapped, detail)
+		}
+		if strings.Contains(detail, "Cannot find device") || strings.Contains(detail, "does not exist") {
+			return errors.Join(ErrTAPNotFound, wrapped)
+		}
+		return wrapped
+	}
+	return nil
+}
+
+func wrapCleanupError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("roll back TAP creation: %w", err)
+}

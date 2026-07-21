@@ -1,0 +1,189 @@
+package network
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+type commandCall struct {
+	name string
+	args []string
+}
+
+type scriptedRunner struct {
+	calls  []commandCall
+	errors []error
+}
+
+func (r *scriptedRunner) run(_ context.Context, name string, args ...string) error {
+	r.calls = append(r.calls, commandCall{name: name, args: append([]string(nil), args...)})
+	call := len(r.calls) - 1
+	if call < len(r.errors) {
+		return r.errors[call]
+	}
+	return nil
+}
+
+func TestTAPName(t *testing.T) {
+	first, err := TAPName("vm-0123456789abcdef")
+	if err != nil {
+		t.Fatalf("TAPName() error = %v", err)
+	}
+	again, err := TAPName("vm-0123456789abcdef")
+	if err != nil {
+		t.Fatalf("second TAPName() error = %v", err)
+	}
+	second, err := TAPName("vm-fedcba9876543210")
+	if err != nil {
+		t.Fatalf("other TAPName() error = %v", err)
+	}
+	if first != again {
+		t.Errorf("TAPName() is not stable: %q then %q", first, again)
+	}
+	if first == second {
+		t.Errorf("different VM IDs produced the same TAP name %q", first)
+	}
+	if len(first) > linuxInterfaceNameMax || !strings.HasPrefix(first, tapNamePrefix) {
+		t.Errorf("TAP name %q is not a safe fire-fuse interface name", first)
+	}
+}
+
+func TestTAPNameRejectsInvalidVMID(t *testing.T) {
+	for _, id := range []string{"", "../vm", "vm_with_underscore", strings.Repeat("a", 65)} {
+		if _, err := TAPName(id); !errors.Is(err, ErrInvalidVMID) {
+			t.Errorf("TAPName(%q) error = %v, want ErrInvalidVMID", id, err)
+		}
+	}
+}
+
+func TestTAPManagerCreateAndDelete(t *testing.T) {
+	runner := &scriptedRunner{}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+	name, err := manager.Create(context.Background(), "vm-test", 1000, 1001)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := manager.Delete(context.Background(), "vm-test"); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	want := []commandCall{
+		{
+			name: "/usr/sbin/ip",
+			args: []string{"tuntap", "add", "dev", name, "mode", "tap", "user", "1000", "group", "1001"},
+		},
+		{name: "/usr/sbin/ip", args: []string{"link", "set", "dev", name, "up"}},
+		{name: "/usr/sbin/ip", args: []string{"link", "delete", "dev", name}},
+	}
+	if !reflect.DeepEqual(runner.calls, want) {
+		t.Errorf("commands = %#v, want %#v", runner.calls, want)
+	}
+}
+
+func TestTAPManagerRollsBackFailedLinkSetup(t *testing.T) {
+	linkErr := errors.New("link setup failed")
+	runner := &scriptedRunner{errors: []error{nil, linkErr, nil}}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+
+	_, err = manager.Create(context.Background(), "vm-test", 1000, 1000)
+	if !errors.Is(err, linkErr) {
+		t.Fatalf("Create() error = %v, want link error", err)
+	}
+	if len(runner.calls) != 3 || runner.calls[2].args[1] != "delete" {
+		t.Errorf("rollback commands = %#v, want link delete", runner.calls)
+	}
+}
+
+func TestTAPManagerReportsRollbackFailure(t *testing.T) {
+	linkErr := errors.New("link setup failed")
+	cleanupErr := errors.New("delete failed")
+	runner := &scriptedRunner{errors: []error{nil, linkErr, cleanupErr}}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+
+	_, err = manager.Create(context.Background(), "vm-test", 1000, 1000)
+	if !errors.Is(err, linkErr) || !errors.Is(err, cleanupErr) {
+		t.Fatalf("Create() error = %v, want link and cleanup errors", err)
+	}
+}
+
+func TestTAPManagerRollbackSurvivesRequestCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	run := func(commandCtx context.Context, _ string, _ ...string) error {
+		calls++
+		switch calls {
+		case 1:
+			return nil
+		case 2:
+			cancel()
+			return context.Canceled
+		case 3:
+			if err := commandCtx.Err(); err != nil {
+				t.Errorf("rollback context error = %v, want active cleanup context", err)
+			}
+			return nil
+		default:
+			t.Fatalf("unexpected command call %d", calls)
+			return nil
+		}
+	}
+	manager, err := newTAPManager("/usr/sbin/ip", run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+
+	if _, err := manager.Create(ctx, "vm-test", 1000, 1000); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Create() error = %v, want context.Canceled", err)
+	}
+	if calls != 3 {
+		t.Errorf("command calls = %d, want 3", calls)
+	}
+}
+
+func TestTAPManagerDeleteIsIdempotent(t *testing.T) {
+	runner := &scriptedRunner{errors: []error{ErrTAPNotFound}}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+
+	if err := manager.Delete(context.Background(), "vm-test"); err != nil {
+		t.Fatalf("Delete() error = %v, want nil", err)
+	}
+}
+
+func TestTAPManagerValidatesConfigurationAndOwnership(t *testing.T) {
+	if _, err := NewTAPManager("ip"); !errors.Is(err, ErrInvalidTAPConfig) {
+		t.Fatalf("NewTAPManager() error = %v, want ErrInvalidTAPConfig", err)
+	}
+	manager, err := newTAPManager("/usr/sbin/ip", func(context.Context, string, ...string) error { return nil })
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+	if _, err := manager.Create(context.Background(), "vm-test", 0, 1000); !errors.Is(err, ErrInvalidTAPConfig) {
+		t.Fatalf("Create() error = %v, want ErrInvalidTAPConfig", err)
+	}
+}
+
+func TestRunCommandClassifiesMissingDevice(t *testing.T) {
+	err := runCommand(
+		context.Background(),
+		"/bin/sh",
+		"-c",
+		"echo 'Cannot find device ffmissing' >&2; exit 1",
+	)
+	if !errors.Is(err, ErrTAPNotFound) {
+		t.Fatalf("runCommand() error = %v, want ErrTAPNotFound", err)
+	}
+}
