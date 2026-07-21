@@ -117,6 +117,15 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if !supervisor.IsRunning(machine.ID) {
 		t.Error("IsRunning() = false after successful start")
 	}
+	done, exists := supervisor.RuntimeDone(machine.ID)
+	if !exists {
+		t.Fatal("RuntimeDone() did not find started process")
+	}
+	select {
+	case <-done:
+		t.Fatal("RuntimeDone() was closed while process was running")
+	default:
+	}
 
 	if err := supervisor.Start(context.Background(), machine); err != nil {
 		t.Fatalf("second Start() error = %v", err)
@@ -132,6 +141,11 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	}
 	if supervisor.IsRunning(machine.ID) {
 		t.Error("IsRunning() = true after stop")
+	}
+	select {
+	case <-done:
+	default:
+		t.Error("RuntimeDone() remained open after stop")
 	}
 	if err := supervisor.Stop(context.Background(), machine); err != nil {
 		t.Fatalf("second Stop() error = %v", err)

@@ -159,6 +159,7 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 
 	running, err := s.store.Transition(id, StateRunning, s.now().UTC())
 	if err == nil {
+		s.observeRuntimeExit(id)
 		return running, nil
 	}
 
@@ -167,6 +168,23 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 		wrapStateStoreError("mark microVM running", err),
 		wrapCleanupError(cleanupErr),
 	)
+}
+
+func (s *Service) observeRuntimeExit(id string) {
+	done, exists := s.supervisor.RuntimeDone(id)
+	if !exists {
+		return
+	}
+	go func() {
+		<-done
+		machine, err := s.store.Get(id)
+		if err != nil {
+			return
+		}
+		// A read will retry reconciliation if this best-effort background write
+		// loses a race or the store is temporarily unavailable.
+		_, _ = s.reconcileRuntime(machine)
+	}()
 }
 
 // Terminate moves a microVM through stopping to terminated.

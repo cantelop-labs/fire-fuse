@@ -53,6 +53,10 @@ func (r *fakeRuntime) IsRunning(id string) bool {
 	return r.running[id]
 }
 
+func (r *fakeRuntime) RuntimeDone(string) (<-chan struct{}, bool) {
+	return nil, false
+}
+
 type machineBody struct {
 	ID    string        `json:"id"`
 	State microvm.State `json:"state"`

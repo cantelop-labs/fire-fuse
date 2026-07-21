@@ -8,10 +8,11 @@ import (
 )
 
 type fakeSupervisor struct {
-	validate  func(CreateSpec) error
-	start     func(context.Context, Machine) error
-	stop      func(context.Context, Machine) error
-	isRunning func(string) bool
+	validate    func(CreateSpec) error
+	start       func(context.Context, Machine) error
+	stop        func(context.Context, Machine) error
+	isRunning   func(string) bool
+	runtimeDone func(string) (<-chan struct{}, bool)
 }
 
 func (s fakeSupervisor) Validate(spec CreateSpec) error {
@@ -46,6 +47,13 @@ func (s fakeSupervisor) IsRunning(id string) bool {
 		return true
 	}
 	return s.isRunning(id)
+}
+
+func (s fakeSupervisor) RuntimeDone(id string) (<-chan struct{}, bool) {
+	if s.runtimeDone == nil {
+		return nil, false
+	}
+	return s.runtimeDone(id)
 }
 
 func TestServiceStart(t *testing.T) {
@@ -187,6 +195,66 @@ func TestServiceGetMarksExitedRuntimeFailed(t *testing.T) {
 	}
 	if stored.State != StateFailed {
 		t.Errorf("stored State = %q, want %q", stored.State, StateFailed)
+	}
+}
+
+func TestServiceObservesRuntimeExit(t *testing.T) {
+	store := NewMemoryStore()
+	starting := Machine{ID: "vm-exited", State: StateStarting}
+	if err := store.Create(starting); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	done := make(chan struct{})
+	running := true
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error { return nil },
+		stop:  func(context.Context, Machine) error { return nil },
+		isRunning: func(string) bool {
+			return running
+		},
+		runtimeDone: func(string) (<-chan struct{}, bool) {
+			return done, true
+		},
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+	if _, err := service.Start(context.Background(), starting.ID); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	running = false
+	close(done)
+	waitForState(t, store, starting.ID, StateFailed)
+}
+
+func TestServiceIgnoresRuntimeExitDuringTermination(t *testing.T) {
+	store := NewMemoryStore()
+	starting := Machine{ID: "vm-stopped", State: StateStarting}
+	if err := store.Create(starting); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	done := make(chan struct{})
+	supervisor := fakeSupervisor{
+		start: func(context.Context, Machine) error { return nil },
+		stop: func(context.Context, Machine) error {
+			close(done)
+			return nil
+		},
+		isRunning: func(string) bool { return false },
+		runtimeDone: func(string) (<-chan struct{}, bool) {
+			return done, true
+		},
+	}
+	service := NewServiceWithSupervisor(store, supervisor)
+	if _, err := service.Start(context.Background(), starting.ID); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	terminated, err := service.Terminate(context.Background(), starting.ID)
+	if err != nil {
+		t.Fatalf("Terminate() error = %v", err)
+	}
+	if terminated.State != StateTerminated {
+		t.Errorf("State = %q, want %q", terminated.State, StateTerminated)
 	}
 }
 
@@ -533,5 +601,27 @@ func TestServiceStartIsIdempotentWhenRunning(t *testing.T) {
 	}
 	if got != running {
 		t.Errorf("Start() = %#v, want unchanged %#v", got, running)
+	}
+}
+
+func waitForState(t *testing.T, store *MemoryStore, id string, want State) {
+	t.Helper()
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		machine, err := store.Get(id)
+		if err != nil {
+			t.Fatalf("Get(%s) error = %v", id, err)
+		}
+		if machine.State == want {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("%s State = %q after timeout, want %q", id, machine.State, want)
+		case <-ticker.C:
+		}
 	}
 }

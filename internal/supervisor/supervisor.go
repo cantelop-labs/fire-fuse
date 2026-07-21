@@ -227,6 +227,23 @@ func (s *Supervisor) IsRunning(id string) bool {
 		!processExited(slot.instance.process)
 }
 
+// RuntimeDone returns the completion signal for a tracked process.
+func (s *Supervisor) RuntimeDone(id string) (<-chan struct{}, bool) {
+	s.slotsMu.Lock()
+	slot, exists := s.slots[id]
+	s.slotsMu.Unlock()
+	if !exists {
+		return nil, false
+	}
+
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.instance == nil || slot.instance.process == nil {
+		return nil, false
+	}
+	return slot.instance.process.Done(), true
+}
+
 func (s *Supervisor) rollback(
 	slot *operationSlot,
 	process managedProcess,
