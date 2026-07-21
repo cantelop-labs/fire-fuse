@@ -43,8 +43,10 @@ func main() {
 	store := microvm.NewMemoryStore()
 	lifecycle := microvm.NewServiceWithSupervisor(store, runtimeSupervisor)
 	server := &http.Server{
-		Addr:              *listenAddress,
-		Handler:           httpapi.NewHandler(lifecycle),
+		Addr: *listenAddress,
+		Handler: httpapi.NewHandlerWithReadiness(lifecycle, func() error {
+			return preflight.Check(cfg)
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

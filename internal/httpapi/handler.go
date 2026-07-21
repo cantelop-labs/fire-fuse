@@ -31,10 +31,20 @@ type Lifecycle interface {
 	Terminator
 }
 
-// NewHandler builds the HTTP API without starting a network listener.
+// ReadinessCheck verifies dependencies needed to serve lifecycle requests.
+type ReadinessCheck func() error
+
+// NewHandler builds an API without a readiness check. Its readiness endpoint
+// reports unavailable until a check is supplied with NewHandlerWithReadiness.
 func NewHandler(lifecycle Lifecycle) http.Handler {
+	return NewHandlerWithReadiness(lifecycle, nil)
+}
+
+// NewHandlerWithReadiness builds the HTTP API with a dependency check.
+func NewHandlerWithReadiness(lifecycle Lifecycle, ready ReadinessCheck) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health)
+	mux.HandleFunc("GET /readyz", readiness(ready))
 	mux.HandleFunc("POST /v1/vms", createMachine(lifecycle))
 	mux.HandleFunc("GET /v1/vms", listMachines(lifecycle))
 	mux.HandleFunc("GET /v1/vms/{id}", getMachine(lifecycle))
@@ -47,4 +57,16 @@ func health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+}
+
+func readiness(check ReadinessCheck) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		if check == nil || check() != nil {
+			writeError(w, http.StatusServiceUnavailable, "not_ready", "host prerequisites are unavailable")
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Status string `json:"status"`
+		}{Status: "ready"})
+	}
 }

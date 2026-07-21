@@ -29,6 +29,14 @@ whether the HTTP process is alive:
 curl http://127.0.0.1:8080/healthz
 ```
 
+`/healthz` only reports that the HTTP process is alive. `/readyz` reruns host
+preflight checks and returns `200 OK` only while the host can accept lifecycle
+work:
+
+```sh
+curl http://127.0.0.1:8080/readyz
+```
+
 To start a new microVM:
 
 ```sh
