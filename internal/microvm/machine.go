@@ -45,9 +45,8 @@ type NetworkAssignment struct {
 	GuestMAC  string
 }
 
-// Machine is fire-fuse's stored view of one microVM. It contains desired
-// configuration, lifecycle state, and only runtime diagnostics safe for API
-// callers; host paths and raw process errors remain supervisor-owned.
+// Machine is fire-fuse's stored view of one microVM. Runtime contains host-only
+// recovery metadata and must not be exposed by API adapters.
 type Machine struct {
 	ID        string
 	Profile   string
@@ -55,6 +54,7 @@ type Machine struct {
 	MemoryMiB int
 	State     State
 	Network   NetworkAssignment
+	Runtime   RuntimeOwnership
 	Failure   Failure
 	CreatedAt time.Time
 	UpdatedAt time.Time

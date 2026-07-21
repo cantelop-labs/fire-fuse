@@ -138,3 +138,15 @@ appends a static Linux `ip=` argument so a kernel built with IP autoconfiguratio
 support assigns the guest address and uses the host TAP address as its gateway.
 Startup verifies that `/proc/sys/net/ipv4/ip_forward` is `1`; fire-fuse does not
 mutate this host-wide kernel setting.
+
+## Restart recovery policy
+
+The first recovery implementation will clean up interrupted runtimes before it
+accepts new lifecycle requests; it will not reattach to microVMs that survived a
+fire-fuse process crash. Runtime ownership records distinguish a process by PID,
+Linux boot ID, and process start time so recovery never signals a process based
+on a reusable PID alone. Jail and socket paths remain derived from trusted host
+configuration rather than persisted as authoritative paths.
+
+DNS configuration is intentionally outside the orchestrator's minimal scope.
+Guest images may provide their own resolver configuration.

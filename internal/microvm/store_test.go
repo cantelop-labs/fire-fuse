@@ -30,12 +30,22 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 	}
 
 	runningAt := createdAt.Add(time.Second)
-	runtime := RuntimeInfo{Network: NetworkAssignment{
-		GuestIP:   "172.16.0.2",
-		GatewayIP: "172.16.0.1",
-		Subnet:    "172.16.0.0/30",
-		GuestMAC:  "02:fc:ac:10:00:02",
-	}}
+	runtime := RuntimeInfo{
+		Network: NetworkAssignment{
+			GuestIP:   "172.16.0.2",
+			GatewayIP: "172.16.0.1",
+			Subnet:    "172.16.0.0/30",
+			GuestMAC:  "02:fc:ac:10:00:02",
+		},
+		Ownership: RuntimeOwnership{
+			JailPrepared: true,
+			Process: ProcessIdentity{
+				PID:            123,
+				BootID:         "01234567-89ab-cdef-0123-456789abcdef",
+				StartTimeTicks: 456,
+			},
+		},
+	}
 	running, err := store.Activate(machine.ID, runtime, runningAt)
 	if err != nil {
 		t.Fatalf("Activate() error = %v", err)
@@ -68,6 +78,9 @@ func TestMemoryStoreLifecycle(t *testing.T) {
 	}
 	if stored.Network != runtime.Network {
 		t.Errorf("stored Network = %#v, want %#v", stored.Network, runtime.Network)
+	}
+	if stored.Runtime != runtime.Ownership {
+		t.Errorf("stored Runtime = %#v, want %#v", stored.Runtime, runtime.Ownership)
 	}
 }
 
@@ -105,6 +118,30 @@ func TestMemoryStoreNotFound(t *testing.T) {
 	}
 	if _, err := store.Fail("missing", Failure{Reason: FailureRuntimeExit}, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Fail() error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMemoryStoreRejectsInvalidRuntimeOwnership(t *testing.T) {
+	store := NewMemoryStore()
+	machine := Machine{ID: "vm-invalid-runtime", State: StateStarting}
+	if err := store.Create(machine); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	_, err := store.Activate(machine.ID, RuntimeInfo{Ownership: RuntimeOwnership{
+		TAPCreated: true,
+		TAPName:    "ff0123456789abc",
+	}}, time.Now())
+	if !errors.Is(err, ErrInvalidRuntimeOwnership) {
+		t.Fatalf("Activate() error = %v, want ErrInvalidRuntimeOwnership", err)
+	}
+
+	stored, err := store.Get(machine.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if stored != machine {
+		t.Errorf("stored machine = %#v, want unchanged %#v", stored, machine)
 	}
 }
 

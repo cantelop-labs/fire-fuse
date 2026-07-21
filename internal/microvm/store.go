@@ -80,6 +80,10 @@ func (s *MemoryStore) List() ([]Machine, error) {
 // Activate atomically records runtime information and transitions a starting
 // microVM to running.
 func (s *MemoryStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error) {
+	if err := runtime.Ownership.Validate(); err != nil {
+		return Machine{}, err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -87,7 +91,9 @@ func (s *MemoryStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Ma
 	if !exists {
 		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	if machine.State == StateRunning && machine.Network == runtime.Network {
+	if machine.State == StateRunning &&
+		machine.Network == runtime.Network &&
+		machine.Runtime == runtime.Ownership {
 		return machine, nil
 	}
 	if !CanTransition(machine.State, StateRunning) {
@@ -101,6 +107,7 @@ func (s *MemoryStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Ma
 
 	machine.State = StateRunning
 	machine.Network = runtime.Network
+	machine.Runtime = runtime.Ownership
 	machine.UpdatedAt = at
 	s.machines[id] = machine
 	return machine, nil

@@ -1,0 +1,98 @@
+package microvm
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"regexp"
+)
+
+var ErrInvalidRuntimeOwnership = errors.New("invalid runtime ownership")
+
+var (
+	bootIDPattern  = regexp.MustCompile(`^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$`)
+	tapNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,15}$`)
+)
+
+// ProcessIdentity identifies one Linux process without relying on its reusable
+// numeric PID alone. StartTimeTicks is field 22 from /proc/PID/stat.
+type ProcessIdentity struct {
+	PID            int
+	BootID         string
+	StartTimeTicks uint64
+}
+
+// RuntimeOwnership records which host resources fire-fuse has acquired for a
+// microVM. Recovery can safely unwind a partially completed startup by walking
+// these flags in reverse order. Paths are deliberately omitted because they are
+// derived from trusted host configuration and the validated microVM ID.
+type RuntimeOwnership struct {
+	JailPrepared      bool
+	AddressAllocated  bool
+	TAPCreated        bool
+	ForwardingApplied bool
+	TAPName           string
+	Network           NetworkAssignment
+	Process           ProcessIdentity
+}
+
+// Validate rejects incomplete or contradictory ownership records before they
+// are used for recovery.
+func (o RuntimeOwnership) Validate() error {
+	if o == (RuntimeOwnership{}) {
+		return nil
+	}
+	if !o.JailPrepared {
+		return fmt.Errorf("%w: acquired resources require a prepared jail", ErrInvalidRuntimeOwnership)
+	}
+	if o.AddressAllocated {
+		if err := validateOwnedNetwork(o.Network); err != nil {
+			return err
+		}
+	} else if o.Network != (NetworkAssignment{}) {
+		return fmt.Errorf("%w: network assignment requires address ownership", ErrInvalidRuntimeOwnership)
+	}
+	if o.TAPCreated {
+		if !o.AddressAllocated {
+			return fmt.Errorf("%w: TAP ownership requires address ownership", ErrInvalidRuntimeOwnership)
+		}
+		if !tapNamePattern.MatchString(o.TAPName) {
+			return fmt.Errorf("%w: invalid TAP name", ErrInvalidRuntimeOwnership)
+		}
+	} else if o.TAPName != "" {
+		return fmt.Errorf("%w: TAP name requires TAP ownership", ErrInvalidRuntimeOwnership)
+	}
+	if o.ForwardingApplied && !o.TAPCreated {
+		return fmt.Errorf("%w: forwarding ownership requires TAP ownership", ErrInvalidRuntimeOwnership)
+	}
+	if err := o.Process.validate(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p ProcessIdentity) validate() error {
+	if p == (ProcessIdentity{}) {
+		return nil
+	}
+	if p.PID < 1 || p.StartTimeTicks == 0 || !bootIDPattern.MatchString(p.BootID) {
+		return fmt.Errorf("%w: incomplete process identity", ErrInvalidRuntimeOwnership)
+	}
+	return nil
+}
+
+func validateOwnedNetwork(assignment NetworkAssignment) error {
+	guestIP, guestErr := netip.ParseAddr(assignment.GuestIP)
+	gatewayIP, gatewayErr := netip.ParseAddr(assignment.GatewayIP)
+	subnet, subnetErr := netip.ParsePrefix(assignment.Subnet)
+	mac, macErr := net.ParseMAC(assignment.GuestMAC)
+	if guestErr != nil || gatewayErr != nil || subnetErr != nil || macErr != nil ||
+		!guestIP.Is4() || !gatewayIP.Is4() || !subnet.Addr().Is4() || subnet.Bits() != 30 ||
+		subnet != subnet.Masked() || !subnet.Addr().IsPrivate() ||
+		gatewayIP != subnet.Addr().Next() || guestIP != gatewayIP.Next() ||
+		len(mac) != 6 || mac[0]&0x01 != 0 || mac[0]&0x02 == 0 {
+		return fmt.Errorf("%w: invalid network assignment", ErrInvalidRuntimeOwnership)
+	}
+	return nil
+}

@@ -15,8 +15,9 @@ type Supervisor interface {
 	RuntimeExit(id string) (RuntimeExit, bool)
 }
 
-// RuntimeInfo contains safe runtime-owned values discovered while starting a
-// microVM. Callers can persist these values with the machine record.
+// RuntimeInfo contains values discovered while starting a microVM. Network is
+// safe to expose; Ownership is host-only recovery metadata.
 type RuntimeInfo struct {
-	Network NetworkAssignment
+	Network   NetworkAssignment
+	Ownership RuntimeOwnership
 }
