@@ -17,7 +17,9 @@ The first implementation targets one Linux host with KVM and will own:
 ## Run locally
 
 ```sh
-go run ./cmd/fire-fuse
+cp config.example.json config.json
+# Edit config.json to point at this host's binaries and boot images.
+go run ./cmd/fire-fuse -config config.json
 ```
 
 The server listens on `127.0.0.1:8080` by default. Its first endpoint reports
@@ -27,7 +29,7 @@ whether the HTTP process is alive:
 curl http://127.0.0.1:8080/healthz
 ```
 
-To record a new microVM request:
+To start a new microVM:
 
 ```sh
 curl --request POST http://127.0.0.1:8080/v1/vms \
@@ -35,8 +37,10 @@ curl --request POST http://127.0.0.1:8080/v1/vms \
   --data '{"profile":"ubuntu-24","vcpus":1,"memory_mib":256}'
 ```
 
-The API returns `202 Accepted` and a record in the `starting` state. At this
-stage that record is held only in memory; no Firecracker process is launched.
+The request waits for Firecracker's API socket, configures the guest, and issues
+`InstanceStart`. On success, the API returns `202 Accepted` with a record in the
+`running` state. Records are held only in memory and are lost when fire-fuse
+restarts.
 
 Inspect all records or one record by ID:
 
@@ -51,12 +55,9 @@ Terminate a record by ID:
 curl --request DELETE http://127.0.0.1:8080/v1/vms/VM_ID
 ```
 
-Termination is idempotent. Until process supervision is implemented, this only
-advances the stored lifecycle through `stopping` to `terminated`.
-
-The lifecycle package now defines an idempotent supervisor boundary for starting
-and stopping host runtimes. It is tested with a fake but is not connected to the
-HTTP creation path yet, so creating a record still leaves it in `starting`.
+Termination is idempotent. It records `stopping`, stops the supervised process,
+removes the VM-specific jail, and then records `terminated`. A cleanup failure
+leaves the record in `stopping` so another DELETE can retry it.
 
 ## Host configuration
 
@@ -77,11 +78,9 @@ process without daemonizing it, and waits for a real Unix API socket. Early exit
 startup timeout, cancellation, and non-socket paths are reported distinctly.
 
 The concrete supervisor composes profile resolution, jail preparation, process
-launch, API boot, an in-memory process registry, and reverse-order rollback. It
-is not wired into the HTTP lifecycle yet.
-
-The configuration loader is not wired into the executable yet. It validates
-structure but intentionally does not check host file existence at this stage.
+launch, API boot, an in-memory process registry, and reverse-order rollback.
+The executable loads this supervisor from `-config`; configuration validation
+checks structure but intentionally leaves host file checks to runtime setup.
 
 The Firecracker package contains a tested HTTP client pinned to a Unix domain
 socket. It handles JSON requests and bounded API error responses, but typed
@@ -91,4 +90,4 @@ commands now cover machine resources, boot source, a writable root drive, and
 Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` starts a
 graceful shutdown with a five-second deadline.
 
-The service does not manage Firecracker or modify host networking yet.
+The service does not configure host networking yet.

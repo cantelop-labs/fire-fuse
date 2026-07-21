@@ -10,7 +10,7 @@ import (
 
 // Creator is the lifecycle behavior needed by the create endpoint.
 type Creator interface {
-	Create(microvm.CreateSpec) (microvm.Machine, error)
+	CreateAndStart(ctx context.Context, spec microvm.CreateSpec) (microvm.Machine, error)
 }
 
 // Reader is the lifecycle behavior needed by the inspection endpoints.

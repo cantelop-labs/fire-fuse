@@ -1,6 +1,7 @@
 # Local build output
 /bin/
 /fire-fuse
+/config.json
 
 # Runtime state belongs on the host, not in source control.
 /var/

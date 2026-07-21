@@ -11,19 +11,32 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/stepandel/fire-fuse/internal/config"
 	"github.com/stepandel/fire-fuse/internal/httpapi"
 	"github.com/stepandel/fire-fuse/internal/microvm"
+	"github.com/stepandel/fire-fuse/internal/supervisor"
 )
 
 const shutdownTimeout = 5 * time.Second
 
 func main() {
 	listenAddress := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
+	configPath := flag.String("config", "config.json", "path to host configuration")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		logger.Error("could not load configuration", "path", *configPath, "error", err)
+		os.Exit(1)
+	}
+	runtimeSupervisor, err := supervisor.New(cfg, os.Stdout)
+	if err != nil {
+		logger.Error("could not construct Firecracker supervisor", "error", err)
+		os.Exit(1)
+	}
 	store := microvm.NewMemoryStore()
-	lifecycle := microvm.NewService(store)
+	lifecycle := microvm.NewServiceWithSupervisor(store, runtimeSupervisor)
 	server := &http.Server{
 		Addr:              *listenAddress,
 		Handler:           httpapi.NewHandler(lifecycle),

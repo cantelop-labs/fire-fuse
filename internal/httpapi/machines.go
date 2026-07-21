@@ -41,7 +41,7 @@ func createMachine(creator Creator) http.HandlerFunc {
 			return
 		}
 
-		machine, err := creator.Create(microvm.CreateSpec{
+		machine, err := creator.CreateAndStart(r.Context(), microvm.CreateSpec{
 			Profile:   request.Profile,
 			VCPUs:     request.VCPUs,
 			MemoryMiB: request.MemoryMiB,

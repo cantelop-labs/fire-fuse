@@ -12,10 +12,10 @@ import (
 	"github.com/stepandel/fire-fuse/internal/microvm"
 )
 
-type creatorFunc func(microvm.CreateSpec) (microvm.Machine, error)
+type creatorFunc func(context.Context, microvm.CreateSpec) (microvm.Machine, error)
 
-func (f creatorFunc) Create(spec microvm.CreateSpec) (microvm.Machine, error) {
-	return f(spec)
+func (f creatorFunc) CreateAndStart(ctx context.Context, spec microvm.CreateSpec) (microvm.Machine, error) {
+	return f(ctx, spec)
 }
 
 func (f creatorFunc) Get(string) (microvm.Machine, error) {
@@ -37,12 +37,16 @@ func TestCreateMachine(t *testing.T) {
 		Profile:   "ubuntu-24",
 		VCPUs:     2,
 		MemoryMiB: 512,
-		State:     microvm.StateStarting,
+		State:     microvm.StateRunning,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
 	var received microvm.CreateSpec
-	handler := NewHandler(creatorFunc(func(spec microvm.CreateSpec) (microvm.Machine, error) {
+	requestContext := context.WithValue(context.Background(), contextKey{}, "create request")
+	handler := NewHandler(creatorFunc(func(ctx context.Context, spec microvm.CreateSpec) (microvm.Machine, error) {
+		if ctx != requestContext {
+			t.Errorf("CreateAndStart() context was not the request context")
+		}
 		received = spec
 		return wantMachine, nil
 	}))
@@ -51,7 +55,7 @@ func TestCreateMachine(t *testing.T) {
 		http.MethodPost,
 		"/v1/vms",
 		strings.NewReader(`{"profile":"ubuntu-24","vcpus":2,"memory_mib":512}`),
-	)
+	).WithContext(requestContext)
 
 	handler.ServeHTTP(recorder, request)
 
@@ -60,13 +64,13 @@ func TestCreateMachine(t *testing.T) {
 	}
 	wantSpec := microvm.CreateSpec{Profile: "ubuntu-24", VCPUs: 2, MemoryMiB: 512}
 	if received != wantSpec {
-		t.Errorf("Create() spec = %#v, want %#v", received, wantSpec)
+		t.Errorf("CreateAndStart() spec = %#v, want %#v", received, wantSpec)
 	}
 	if got, want := recorder.Header().Get("Content-Type"), "application/json"; got != want {
 		t.Errorf("Content-Type = %q, want %q", got, want)
 	}
-	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) || !strings.Contains(body, `"state":"starting"`) {
-		t.Errorf("body = %s, want machine ID and starting state", body)
+	if body := recorder.Body.String(); !strings.Contains(body, `"id":"vm-test"`) || !strings.Contains(body, `"state":"running"`) {
+		t.Errorf("body = %s, want machine ID and running state", body)
 	}
 }
 
@@ -83,7 +87,7 @@ func TestCreateMachineRejectsInvalidJSON(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			called := false
-			handler := NewHandler(creatorFunc(func(spec microvm.CreateSpec) (microvm.Machine, error) {
+			handler := NewHandler(creatorFunc(func(context.Context, microvm.CreateSpec) (microvm.Machine, error) {
 				called = true
 				return microvm.Machine{}, nil
 			}))
@@ -96,7 +100,7 @@ func TestCreateMachineRejectsInvalidJSON(t *testing.T) {
 				t.Errorf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
 			}
 			if called {
-				t.Error("Create() was called for invalid JSON")
+				t.Error("CreateAndStart() was called for invalid JSON")
 			}
 		})
 	}
@@ -115,7 +119,7 @@ func TestCreateMachineMapsServiceErrors(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			handler := NewHandler(creatorFunc(func(spec microvm.CreateSpec) (microvm.Machine, error) {
+			handler := NewHandler(creatorFunc(func(context.Context, microvm.CreateSpec) (microvm.Machine, error) {
 				return microvm.Machine{}, test.err
 			}))
 			recorder := httptest.NewRecorder()
