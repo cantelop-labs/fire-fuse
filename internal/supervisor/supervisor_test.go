@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/netip"
 	"os/exec"
+	"reflect"
 	"sync"
 	"syscall"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/stepandel/fire-fuse/internal/config"
 	"github.com/stepandel/fire-fuse/internal/firecracker"
 	"github.com/stepandel/fire-fuse/internal/microvm"
+	"github.com/stepandel/fire-fuse/internal/network"
 )
 
 type fakeProcess struct {
@@ -22,6 +25,7 @@ type fakeProcess struct {
 	stopErr   error
 	waitErr   error
 	stayAlive bool
+	onStop    func()
 }
 
 func newFakeProcess() *fakeProcess {
@@ -41,6 +45,9 @@ func (p *fakeProcess) Stop(context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stopCalls++
+	if p.onStop != nil {
+		p.onStop()
+	}
 	if !p.stayAlive {
 		select {
 		case <-p.done:
@@ -77,6 +84,7 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	var cleaned int
 	var launched int
 	var clientSocket string
+	var allocated, tapCreated, tapDeleted, released int
 	supervisor := newSupervisor(cfg, dependencies{
 		newLayout: firecracker.NewJailLayout,
 		prepare: func(layout firecracker.JailLayout, kernel, rootfs string, uid, gid int) error {
@@ -98,6 +106,33 @@ func TestSupervisorStartAndStop(t *testing.T) {
 			clientSocket = socket
 			return client, nil
 		},
+		network: &networkDependencies{
+			allocate: func(vmID string) (network.Allocation, error) {
+				allocated++
+				if vmID != machine.ID {
+					t.Errorf("allocate VM ID = %q, want %q", vmID, machine.ID)
+				}
+				return testAllocation(), nil
+			},
+			release: func(vmID string) error {
+				released++
+				return nil
+			},
+			createTAP: func(_ context.Context, vmID string, allocation network.Allocation, uid, gid int) (string, error) {
+				tapCreated++
+				if vmID != machine.ID || !reflect.DeepEqual(allocation, testAllocation()) {
+					t.Errorf("create TAP input = %q/%#v", vmID, allocation)
+				}
+				if uid != cfg.JailerUID || gid != cfg.JailerGID {
+					t.Errorf("TAP identity = %d:%d, want %d:%d", uid, gid, cfg.JailerUID, cfg.JailerGID)
+				}
+				return "ff0123456789abc", nil
+			},
+			deleteTAP: func(_ context.Context, vmID string) error {
+				tapDeleted++
+				return nil
+			},
+		},
 	})
 
 	if err := supervisor.Start(context.Background(), machine); err != nil {
@@ -115,8 +150,13 @@ func TestSupervisorStartAndStop(t *testing.T) {
 		KernelImagePath: "/vmlinux",
 		RootFSPath:      "/rootfs.ext4",
 		BootArgs:        "console=ttyS0 reboot=k panic=1",
+		NetworkInterface: &firecracker.NetworkInterface{
+			InterfaceID:    "eth0",
+			GuestMAC:       "02:fc:ac:10:00:02",
+			HostDeviceName: "ff0123456789abc",
+		},
 	}
-	if client.bootConfig != wantBoot {
+	if !reflect.DeepEqual(client.bootConfig, wantBoot) {
 		t.Errorf("boot config = %#v, want %#v", client.bootConfig, wantBoot)
 	}
 	if !client.closed {
@@ -144,8 +184,11 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if err := supervisor.Stop(context.Background(), machine); err != nil {
 		t.Fatalf("Stop() error = %v", err)
 	}
-	if process.stopCalls != 1 || cleaned != 1 {
-		t.Errorf("stop calls = %d, cleanup calls = %d", process.stopCalls, cleaned)
+	if process.stopCalls != 1 || cleaned != 1 || allocated != 1 || tapCreated != 1 || tapDeleted != 1 || released != 1 {
+		t.Errorf(
+			"lifecycle counts: stop=%d jail=%d allocate=%d createTAP=%d deleteTAP=%d release=%d, want all 1",
+			process.stopCalls, cleaned, allocated, tapCreated, tapDeleted, released,
+		)
 	}
 	if supervisor.IsRunning(machine.ID) {
 		t.Error("IsRunning() = true after stop")
@@ -158,8 +201,8 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if err := supervisor.Stop(context.Background(), machine); err != nil {
 		t.Fatalf("second Stop() error = %v", err)
 	}
-	if process.stopCalls != 1 || cleaned != 1 {
-		t.Errorf("idempotent Stop changed counts to %d/%d", process.stopCalls, cleaned)
+	if process.stopCalls != 1 || cleaned != 1 || tapDeleted != 1 || released != 1 {
+		t.Errorf("idempotent Stop changed lifecycle counts")
 	}
 }
 
@@ -211,24 +254,135 @@ func TestSupervisorStartRollsBackBootFailure(t *testing.T) {
 	wantErr := errors.New("boot rejected")
 	process := newFakeProcess()
 	client := &fakeBootClient{bootErr: wantErr}
-	cleaned := 0
+	var operations []string
+	process.onStop = func() { operations = append(operations, "stop process") }
 	supervisor := newSupervisor(testConfig(), dependencies{
 		newLayout: firecracker.NewJailLayout,
 		prepare:   func(firecracker.JailLayout, string, string, int, int) error { return nil },
-		cleanup:   func(firecracker.JailLayout) error { cleaned++; return nil },
+		cleanup: func(firecracker.JailLayout) error {
+			operations = append(operations, "delete jail")
+			return nil
+		},
 		launch:    func(context.Context, firecracker.JailLayout) (managedProcess, error) { return process, nil },
 		newClient: func(string) (bootClient, error) { return client, nil },
+		network: &networkDependencies{
+			allocate: func(string) (network.Allocation, error) {
+				return testAllocation(), nil
+			},
+			release: func(string) error {
+				operations = append(operations, "release address")
+				return nil
+			},
+			createTAP: func(context.Context, string, network.Allocation, int, int) (string, error) {
+				return "ff0123456789abc", nil
+			},
+			deleteTAP: func(context.Context, string) error {
+				operations = append(operations, "delete TAP")
+				return nil
+			},
+		},
 	})
 
 	err := supervisor.Start(context.Background(), testMachine())
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want boot error", err)
 	}
-	if process.stopCalls != 1 || cleaned != 1 {
-		t.Errorf("rollback stop/cleanup calls = %d/%d, want 1/1", process.stopCalls, cleaned)
+	wantOperations := []string{"stop process", "delete TAP", "release address", "delete jail"}
+	if !reflect.DeepEqual(operations, wantOperations) {
+		t.Errorf("rollback operations = %#v, want %#v", operations, wantOperations)
 	}
 	if !client.closed {
 		t.Error("failed boot client was not closed")
+	}
+}
+
+func TestSupervisorStartRollsBackTAPCreationFailure(t *testing.T) {
+	wantErr := errors.New("TAP setup failed")
+	var operations []string
+	supervisor := newSupervisor(testConfig(), dependencies{
+		newLayout: firecracker.NewJailLayout,
+		prepare:   func(firecracker.JailLayout, string, string, int, int) error { return nil },
+		cleanup: func(firecracker.JailLayout) error {
+			operations = append(operations, "delete jail")
+			return nil
+		},
+		launch: func(context.Context, firecracker.JailLayout) (managedProcess, error) {
+			t.Fatal("launch called after TAP creation failed")
+			return nil, nil
+		},
+		newClient: func(string) (bootClient, error) { return nil, nil },
+		network: &networkDependencies{
+			allocate: func(string) (network.Allocation, error) {
+				return testAllocation(), nil
+			},
+			release: func(string) error {
+				operations = append(operations, "release address")
+				return nil
+			},
+			createTAP: func(context.Context, string, network.Allocation, int, int) (string, error) {
+				return "", wantErr
+			},
+			deleteTAP: func(context.Context, string) error {
+				operations = append(operations, "retry TAP deletion")
+				return nil
+			},
+		},
+	})
+
+	err := supervisor.Start(context.Background(), testMachine())
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Start() error = %v, want TAP setup error", err)
+	}
+	wantOperations := []string{"retry TAP deletion", "release address", "delete jail"}
+	if !reflect.DeepEqual(operations, wantOperations) {
+		t.Errorf("rollback operations = %#v, want %#v", operations, wantOperations)
+	}
+}
+
+func TestSupervisorDoesNotReleaseAddressUntilTAPIsDeleted(t *testing.T) {
+	deleteErr := errors.New("TAP busy")
+	process := newFakeProcess()
+	deleteCalls := 0
+	releaseCalls := 0
+	supervisor := newSupervisor(testConfig(), dependencies{
+		newLayout: firecracker.NewJailLayout,
+		prepare:   func(firecracker.JailLayout, string, string, int, int) error { return nil },
+		cleanup:   func(firecracker.JailLayout) error { return nil },
+		launch:    func(context.Context, firecracker.JailLayout) (managedProcess, error) { return process, nil },
+		newClient: func(string) (bootClient, error) { return &fakeBootClient{}, nil },
+		network: &networkDependencies{
+			allocate: func(string) (network.Allocation, error) { return testAllocation(), nil },
+			release: func(string) error {
+				releaseCalls++
+				return nil
+			},
+			createTAP: func(context.Context, string, network.Allocation, int, int) (string, error) {
+				return "ff0123456789abc", nil
+			},
+			deleteTAP: func(context.Context, string) error {
+				deleteCalls++
+				if deleteCalls == 1 {
+					return deleteErr
+				}
+				return nil
+			},
+		},
+	})
+	if err := supervisor.Start(context.Background(), testMachine()); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	if err := supervisor.Stop(context.Background(), testMachine()); !errors.Is(err, deleteErr) {
+		t.Fatalf("first Stop() error = %v, want TAP deletion error", err)
+	}
+	if releaseCalls != 0 {
+		t.Fatalf("release calls = %d while TAP still exists, want 0", releaseCalls)
+	}
+	if err := supervisor.Stop(context.Background(), testMachine()); err != nil {
+		t.Fatalf("second Stop() error = %v", err)
+	}
+	if deleteCalls != 2 || releaseCalls != 1 {
+		t.Errorf("delete/release calls = %d/%d, want 2/1", deleteCalls, releaseCalls)
 	}
 }
 
@@ -422,5 +576,14 @@ func testMachine() microvm.Machine {
 		VCPUs:     2,
 		MemoryMiB: 512,
 		State:     microvm.StateStarting,
+	}
+}
+
+func testAllocation() network.Allocation {
+	return network.Allocation{
+		Subnet:   netip.MustParsePrefix("172.16.0.0/30"),
+		HostIP:   netip.MustParseAddr("172.16.0.1"),
+		GuestIP:  netip.MustParseAddr("172.16.0.2"),
+		GuestMAC: "02:fc:ac:10:00:02",
 	}
 }

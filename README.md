@@ -120,12 +120,14 @@ Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` stops
 accepting HTTP work, then concurrently terminates every tracked microVM. HTTP
 draining and runtime cleanup share a five-second deadline.
 
-The service does not configure host networking yet.
-
 The networking package now defines a tested TAP lifecycle boundary. It derives
 15-byte-safe interface names from VM IDs, assigns the configured jail identity,
 assigns the host-side /30 address, brings links up, rolls back partial creation,
 and treats missing-device deletion as success. It also reserves collision-free
 /30 subnets from a private IPv4 pool, giving each active VM stable host, guest,
-and locally administered MAC addresses. The supervisor does not connect these
-pieces to Firecracker boot yet.
+and locally administered MAC addresses.
+
+The supervisor now reserves an address, creates the TAP, and attaches it to
+Firecracker before boot. Termination and failed starts delete the TAP before
+releasing its address and jail. Guest IP configuration and host forwarding or
+NAT are not implemented yet.

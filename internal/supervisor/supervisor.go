@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -14,11 +15,13 @@ import (
 	"github.com/stepandel/fire-fuse/internal/config"
 	"github.com/stepandel/fire-fuse/internal/firecracker"
 	"github.com/stepandel/fire-fuse/internal/microvm"
+	"github.com/stepandel/fire-fuse/internal/network"
 )
 
 const (
 	defaultSocketTimeout = 5 * time.Second
 	rollbackStopTimeout  = 5 * time.Second
+	guestInterfaceID     = "eth0"
 )
 
 var ErrProcessExitedDuringStart = errors.New("Firecracker process exited during startup")
@@ -41,11 +44,20 @@ type dependencies struct {
 	cleanup   func(firecracker.JailLayout) error
 	launch    func(context.Context, firecracker.JailLayout) (managedProcess, error)
 	newClient func(string) (bootClient, error)
+	network   *networkDependencies
+}
+
+type networkDependencies struct {
+	allocate  func(string) (network.Allocation, error)
+	release   func(string) error
+	createTAP func(context.Context, string, network.Allocation, int, int) (string, error)
+	deleteTAP func(context.Context, string) error
 }
 
 type instance struct {
-	layout  firecracker.JailLayout
-	process managedProcess
+	layout     firecracker.JailLayout
+	process    managedProcess
+	networking bool
 }
 
 type operationSlot struct {
@@ -80,6 +92,14 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 	if err != nil {
 		return nil, err
 	}
+	allocator, err := network.NewAddressAllocator(cfg.Network.AddressPool)
+	if err != nil {
+		return nil, err
+	}
+	tapManager, err := network.NewTAPManager(cfg.Network.IPBin)
+	if err != nil {
+		return nil, err
+	}
 
 	return newSupervisor(cfg, dependencies{
 		newLayout: firecracker.NewJailLayout,
@@ -94,6 +114,15 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 		},
 		newClient: func(socketPath string) (bootClient, error) {
 			return firecracker.NewClient(socketPath)
+		},
+		network: &networkDependencies{
+			allocate: allocator.Allocate,
+			release:  allocator.Release,
+			createTAP: func(ctx context.Context, vmID string, allocation network.Allocation, uid, gid int) (string, error) {
+				hostAddress := netip.PrefixFrom(allocation.HostIP, allocation.Subnet.Bits())
+				return tapManager.Create(ctx, vmID, hostAddress, uid, gid)
+			},
+			deleteTAP: tapManager.Delete,
 		},
 	}), nil
 }
@@ -122,7 +151,7 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 		if slot.instance.process != nil && !processExited(slot.instance.process) {
 			return nil
 		}
-		if err := s.deps.cleanup(slot.instance.layout); err != nil {
+		if err := s.cleanupInstance(context.Background(), machine.ID, slot.instance); err != nil {
 			return fmt.Errorf("clean up exited microVM before restart: %w", err)
 		}
 		slot.instance = nil
@@ -146,38 +175,58 @@ func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) error {
 		return fmt.Errorf("prepare Firecracker jail: %w", err)
 	}
 
+	owned := &instance{layout: layout}
+	var networkInterface *firecracker.NetworkInterface
+	if s.deps.network != nil {
+		allocation, err := s.deps.network.allocate(machine.ID)
+		if err != nil {
+			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("allocate network addresses: %w", err))
+		}
+		owned.networking = true
+		tapName, err := s.deps.network.createTAP(
+			ctx,
+			machine.ID,
+			allocation,
+			s.config.JailerUID,
+			s.config.JailerGID,
+		)
+		if err != nil {
+			return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("create TAP device: %w", err))
+		}
+		networkInterface = &firecracker.NetworkInterface{
+			InterfaceID:    guestInterfaceID,
+			GuestMAC:       allocation.GuestMAC,
+			HostDeviceName: tapName,
+		}
+	}
+
 	process, err := s.deps.launch(ctx, layout)
 	if err != nil {
-		cleanupErr := s.deps.cleanup(layout)
-		if cleanupErr != nil {
-			slot.instance = &instance{layout: layout}
-		}
-		return errors.Join(
-			fmt.Errorf("launch Firecracker: %w", err),
-			wrapCleanupError(cleanupErr),
-		)
+		return s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("launch Firecracker: %w", err))
 	}
+	owned.process = process
 	client, err := s.deps.newClient(layout.HostAPISocket)
 	if err != nil {
-		return s.rollback(slot, process, layout, fmt.Errorf("create Firecracker API client: %w", err))
+		return s.rollback(slot, machine.ID, owned, fmt.Errorf("create Firecracker API client: %w", err))
 	}
 
 	bootErr := client.ConfigureAndStart(ctx, firecracker.BootConfig{
-		VCPUCount:       machine.VCPUs,
-		MemoryMiB:       machine.MemoryMiB,
-		KernelImagePath: layout.JailedKernel,
-		RootFSPath:      layout.JailedRootFS,
-		BootArgs:        profile.BootArgs,
+		VCPUCount:        machine.VCPUs,
+		MemoryMiB:        machine.MemoryMiB,
+		KernelImagePath:  layout.JailedKernel,
+		RootFSPath:       layout.JailedRootFS,
+		BootArgs:         profile.BootArgs,
+		NetworkInterface: networkInterface,
 	})
 	client.CloseIdleConnections()
 	if bootErr != nil {
-		return s.rollback(slot, process, layout, fmt.Errorf("configure and start Firecracker: %w", bootErr))
+		return s.rollback(slot, machine.ID, owned, fmt.Errorf("configure and start Firecracker: %w", bootErr))
 	}
 	if processExited(process) {
-		return s.rollback(slot, process, layout, ErrProcessExitedDuringStart)
+		return s.rollback(slot, machine.ID, owned, ErrProcessExitedDuringStart)
 	}
 
-	slot.instance = &instance{layout: layout, process: process}
+	slot.instance = owned
 	return nil
 }
 
@@ -188,7 +237,7 @@ func classifyProfileError(err error) error {
 	return err
 }
 
-// Stop terminates a tracked process and then removes its VM-specific jail.
+// Stop terminates a tracked process and releases its network and jail resources.
 func (s *Supervisor) Stop(ctx context.Context, machine microvm.Machine) error {
 	slot := s.slotFor(machine.ID)
 	slot.mu.Lock()
@@ -204,13 +253,13 @@ func (s *Supervisor) Stop(ctx context.Context, machine microvm.Machine) error {
 			return stopErr
 		}
 	}
-	cleanupErr := s.deps.cleanup(slot.instance.layout)
+	cleanupErr := s.cleanupInstance(ctx, machine.ID, slot.instance)
 	if cleanupErr == nil {
 		slot.instance = nil
 	}
 	return errors.Join(
 		wrapStopError(stopErr),
-		wrapCleanupError(cleanupErr),
+		cleanupErr,
 	)
 }
 
@@ -286,22 +335,54 @@ func newRuntimeExit(process managedProcess) microvm.RuntimeExit {
 
 func (s *Supervisor) rollback(
 	slot *operationSlot,
-	process managedProcess,
-	layout firecracker.JailLayout,
+	vmID string,
+	owned *instance,
 	cause error,
 ) error {
 	stopCtx, cancel := context.WithTimeout(context.Background(), rollbackStopTimeout)
 	defer cancel()
-	stopErr := process.Stop(stopCtx)
-	if !processExited(process) {
-		slot.instance = &instance{layout: layout, process: process}
+	stopErr := owned.process.Stop(stopCtx)
+	if !processExited(owned.process) {
+		slot.instance = owned
 		return errors.Join(cause, wrapStopError(stopErr))
 	}
-	cleanupErr := s.deps.cleanup(layout)
+	cleanupErr := s.cleanupInstance(stopCtx, vmID, owned)
 	if cleanupErr != nil {
-		slot.instance = &instance{layout: layout, process: process}
+		slot.instance = owned
 	}
-	return errors.Join(cause, wrapStopError(stopErr), wrapCleanupError(cleanupErr))
+	return errors.Join(cause, wrapStopError(stopErr), cleanupErr)
+}
+
+func (s *Supervisor) cleanupStartFailure(
+	slot *operationSlot,
+	vmID string,
+	owned *instance,
+	cause error,
+) error {
+	cleanupErr := s.cleanupInstance(context.Background(), vmID, owned)
+	if cleanupErr != nil {
+		slot.instance = owned
+	}
+	return errors.Join(cause, cleanupErr)
+}
+
+func (s *Supervisor) cleanupInstance(ctx context.Context, vmID string, owned *instance) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackStopTimeout)
+	defer cancel()
+
+	var tapErr, releaseErr error
+	if owned.networking && s.deps.network != nil {
+		tapErr = s.deps.network.deleteTAP(cleanupCtx, vmID)
+		if tapErr == nil {
+			releaseErr = s.deps.network.release(vmID)
+		}
+	}
+	jailErr := s.deps.cleanup(owned.layout)
+	return errors.Join(
+		wrapDeleteTAPError(tapErr),
+		wrapReleaseAddressError(releaseErr),
+		wrapCleanupError(jailErr),
+	)
 }
 
 func (s *Supervisor) slotFor(id string) *operationSlot {
@@ -337,4 +418,18 @@ func wrapCleanupError(err error) error {
 		return nil
 	}
 	return fmt.Errorf("clean up Firecracker jail: %w", err)
+}
+
+func wrapDeleteTAPError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("delete TAP device: %w", err)
+}
+
+func wrapReleaseAddressError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("release network addresses: %w", err)
 }
