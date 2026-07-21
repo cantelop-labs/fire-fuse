@@ -86,8 +86,9 @@ so another DELETE can retry it.
 ## Host configuration
 
 `config.example.json` documents the host-owned Firecracker, jailer, runtime, and
-profile paths. Configuration decoding is strict, and all paths must be absolute.
-Profile names are the only boot-artifact selector exposed to API callers.
+profile paths, plus the `ip` binary and private IPv4 pool used for networking.
+Configuration decoding is strict, and all paths must be absolute. Profile names
+are the only boot-artifact selector exposed to API callers.
 
 The jailer identity must use a non-root UID and GID. Per-VM jail paths follow
 `RUNTIME_DIR/FIRECRACKER_NAME/VM_ID/root`, with only that VM-specific directory

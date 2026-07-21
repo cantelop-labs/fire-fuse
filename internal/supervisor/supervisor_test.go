@@ -401,6 +401,10 @@ func testConfig() config.Config {
 		JailerUID:      1000,
 		JailerGID:      1001,
 		RuntimeDir:     "/runtime",
+		Network: config.NetworkConfig{
+			IPBin:       "/usr/sbin/ip",
+			AddressPool: "172.16.0.0/16",
+		},
 		Profiles: map[string]config.Profile{
 			"ubuntu-24": {
 				KernelImage: "/images/vmlinux",

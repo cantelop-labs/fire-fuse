@@ -136,6 +136,10 @@ func hostFixture(t *testing.T) config.Config {
 		JailerUID:      1000,
 		JailerGID:      1000,
 		RuntimeDir:     runtimeDir,
+		Network: config.NetworkConfig{
+			IPBin:       write("ip", "binary", 0o700),
+			AddressPool: "172.16.0.0/16",
+		},
 		Profiles: map[string]config.Profile{
 			"test": {
 				KernelImage: write("vmlinux", "kernel", 0o600),

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,11 @@ var (
 	ErrInvalid         = errors.New("invalid configuration")
 	ErrProfileNotFound = errors.New("microVM profile not found")
 	profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	privateIPv4Pools   = []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("172.16.0.0/12"),
+		netip.MustParsePrefix("192.168.0.0/16"),
+	}
 )
 
 // Config contains settings controlled by the fire-fuse host operator.
@@ -27,7 +33,14 @@ type Config struct {
 	JailerUID      int                `json:"jailer_uid"`
 	JailerGID      int                `json:"jailer_gid"`
 	RuntimeDir     string             `json:"runtime_dir"`
+	Network        NetworkConfig      `json:"network"`
 	Profiles       map[string]Profile `json:"profiles"`
+}
+
+// NetworkConfig contains host-owned tools and address space for microVM links.
+type NetworkConfig struct {
+	IPBin       string `json:"ip_bin"`
+	AddressPool string `json:"address_pool"`
 }
 
 // Profile selects the immutable boot artifacts for one class of microVM.
@@ -79,6 +92,12 @@ func (c Config) Validate() error {
 	if err := validateAbsolutePath("runtime_dir", c.RuntimeDir); err != nil {
 		return err
 	}
+	if err := validateAbsolutePath("network.ip_bin", c.Network.IPBin); err != nil {
+		return err
+	}
+	if err := validateAddressPool(c.Network.AddressPool); err != nil {
+		return err
+	}
 	if len(c.Profiles) == 0 {
 		return fmt.Errorf("%w: at least one profile is required", ErrInvalid)
 	}
@@ -124,4 +143,20 @@ func validateAbsolutePath(field, path string) error {
 		return fmt.Errorf("%w: %s cannot be the filesystem root", ErrInvalid, field)
 	}
 	return nil
+}
+
+func validateAddressPool(value string) error {
+	pool, err := netip.ParsePrefix(value)
+	if err != nil || !pool.Addr().Is4() || pool != pool.Masked() {
+		return fmt.Errorf("%w: network.address_pool must be a canonical IPv4 CIDR", ErrInvalid)
+	}
+	if pool.Bits() > 30 {
+		return fmt.Errorf("%w: network.address_pool must contain at least one /30 subnet", ErrInvalid)
+	}
+	for _, privatePool := range privateIPv4Pools {
+		if pool.Bits() >= privatePool.Bits() && privatePool.Contains(pool.Addr()) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: network.address_pool must be entirely private", ErrInvalid)
 }

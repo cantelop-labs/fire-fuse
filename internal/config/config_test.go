@@ -16,6 +16,10 @@ func TestLoad(t *testing.T) {
   "jailer_uid": 1000,
   "jailer_gid": 1000,
   "runtime_dir": "/var/lib/fire-fuse",
+  "network": {
+    "ip_bin": "/usr/sbin/ip",
+    "address_pool": "172.16.0.0/16"
+  },
   "profiles": {
     "ubuntu-24": {
       "kernel_image": "/var/lib/fire-fuse/images/vmlinux",
@@ -34,6 +38,9 @@ func TestLoad(t *testing.T) {
 	}
 	if cfg.FirecrackerBin != "/usr/local/bin/firecracker" {
 		t.Errorf("FirecrackerBin = %q", cfg.FirecrackerBin)
+	}
+	if cfg.Network.IPBin != "/usr/sbin/ip" || cfg.Network.AddressPool != "172.16.0.0/16" {
+		t.Errorf("Network = %#v", cfg.Network)
 	}
 	profile, err := cfg.GetProfile("ubuntu-24")
 	if err != nil {
@@ -67,6 +74,13 @@ func TestValidate(t *testing.T) {
 		{name: "relative runtime directory", change: func(c *Config) { c.RuntimeDir = "var/fire-fuse" }},
 		{name: "root runtime directory", change: func(c *Config) { c.RuntimeDir = "/" }},
 		{name: "unclean runtime directory", change: func(c *Config) { c.RuntimeDir = "/var/lib/../fire-fuse" }},
+		{name: "missing ip binary", change: func(c *Config) { c.Network.IPBin = "" }},
+		{name: "relative ip binary", change: func(c *Config) { c.Network.IPBin = "sbin/ip" }},
+		{name: "malformed address pool", change: func(c *Config) { c.Network.AddressPool = "not-a-cidr" }},
+		{name: "noncanonical address pool", change: func(c *Config) { c.Network.AddressPool = "172.16.0.1/24" }},
+		{name: "small address pool", change: func(c *Config) { c.Network.AddressPool = "172.16.0.0/31" }},
+		{name: "public address pool", change: func(c *Config) { c.Network.AddressPool = "203.0.113.0/24" }},
+		{name: "IPv6 address pool", change: func(c *Config) { c.Network.AddressPool = "fd00::/64" }},
 		{name: "no profiles", change: func(c *Config) { c.Profiles = nil }},
 		{name: "unsafe profile name", change: func(c *Config) {
 			c.Profiles = map[string]Profile{"../ubuntu": validProfile()}
@@ -115,6 +129,10 @@ func validConfig() Config {
 		JailerUID:      1000,
 		JailerGID:      1000,
 		RuntimeDir:     "/var/lib/fire-fuse",
+		Network: NetworkConfig{
+			IPBin:       "/usr/sbin/ip",
+			AddressPool: "172.16.0.0/16",
+		},
 		Profiles: map[string]Profile{
 			"ubuntu-24": validProfile(),
 		},

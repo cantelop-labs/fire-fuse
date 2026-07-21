@@ -4,6 +4,10 @@
   "jailer_uid": 1000,
   "jailer_gid": 1000,
   "runtime_dir": "/var/lib/fire-fuse",
+  "network": {
+    "ip_bin": "/usr/sbin/ip",
+    "address_pool": "172.16.0.0/16"
+  },
   "profiles": {
     "ubuntu-24": {
       "kernel_image": "/var/lib/fire-fuse/images/vmlinux-6.1",
