@@ -19,8 +19,6 @@ import (
 	"github.com/stepandel/fire-fuse/internal/supervisor"
 )
 
-const shutdownTimeout = 5 * time.Second
-
 func main() {
 	listenAddress := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	configPath := flag.String("config", "config.json", "path to host configuration")
@@ -105,16 +103,14 @@ func main() {
 		logger.Info("shutdown signal received")
 	}
 
-	shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-
 	shutdownFailed := serveErr != nil
-	if err := server.Shutdown(shutdownContext); err != nil {
-		logger.Error("graceful shutdown failed", "error", err)
+	serverShutdownErr, runtimeShutdownErr := shutdownServices(server, lifecycle, cfg.Timeouts)
+	if serverShutdownErr != nil {
+		logger.Error("graceful shutdown failed", "error", serverShutdownErr)
 		shutdownFailed = true
 	}
-	if err := lifecycle.TerminateAll(shutdownContext); err != nil {
-		logger.Error("microVM shutdown incomplete", "error", err)
+	if runtimeShutdownErr != nil {
+		logger.Error("microVM shutdown incomplete", "error", runtimeShutdownErr)
 		shutdownFailed = true
 	}
 	if err := store.Close(); err != nil {
@@ -126,4 +122,50 @@ func main() {
 	}
 
 	logger.Info("HTTP server and microVMs stopped")
+}
+
+type serverShutdowner interface {
+	Shutdown(context.Context) error
+	Close() error
+}
+
+type runtimeTerminator interface {
+	TerminateAll(context.Context) error
+}
+
+func shutdownServices(
+	server serverShutdowner,
+	runtimes runtimeTerminator,
+	timeouts config.TimeoutsConfig,
+) (serverErr, runtimeErr error) {
+	serverCtx, cancelServer := context.WithTimeout(
+		context.Background(),
+		time.Duration(timeouts.ServerShutdown),
+	)
+	serverErr = server.Shutdown(serverCtx)
+	cancelServer()
+	if serverErr != nil {
+		serverErr = errors.Join(serverErr, server.Close())
+	}
+
+	runtimeCtx, cancelRuntimes := context.WithTimeout(
+		context.Background(),
+		runtimeShutdownBudget(timeouts),
+	)
+	runtimeErr = runtimes.TerminateAll(runtimeCtx)
+	cancelRuntimes()
+	return serverErr, runtimeErr
+}
+
+func runtimeShutdownBudget(timeouts config.TimeoutsConfig) time.Duration {
+	const maximumDuration = time.Duration(1<<63 - 1)
+	budget := time.Duration(timeouts.ShutdownGrace)
+	for _, duration := range []config.Duration{timeouts.ShutdownForce, timeouts.Cleanup} {
+		addition := time.Duration(duration)
+		if addition > maximumDuration-budget {
+			return maximumDuration
+		}
+		budget += addition
+	}
+	return budget
 }
