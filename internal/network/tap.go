@@ -29,6 +29,11 @@ var (
 	ErrInvalidVMID      = errors.New("invalid microVM ID")
 	ErrTAPNotFound      = errors.New("TAP device not found")
 	vmIDPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
+	managedTAPPattern   = regexp.MustCompile(fmt.Sprintf(
+		`^%s[0-9a-f]{%d}$`,
+		regexp.QuoteMeta(tapNamePrefix),
+		linuxInterfaceNameMax-len(tapNamePrefix),
+	))
 )
 
 type commandRunner func(context.Context, string, ...string) error
@@ -63,6 +68,12 @@ func TAPName(vmID string) (string, error) {
 	encoded := hex.EncodeToString(digest[:])
 	name := tapNamePrefix + encoded[:linuxInterfaceNameMax-len(tapNamePrefix)]
 	return name, nil
+}
+
+// IsManagedTAPName reports whether a host interface is in fire-fuse's reserved
+// deterministic TAP namespace.
+func IsManagedTAPName(name string) bool {
+	return managedTAPPattern.MatchString(name)
 }
 
 // Create creates an owned TAP device, assigns its host address, and brings it up.

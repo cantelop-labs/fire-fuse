@@ -6,8 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -24,7 +29,10 @@ const (
 	guestInterfaceID     = "eth0"
 )
 
-var ErrProcessExitedDuringStart = errors.New("Firecracker process exited during startup")
+var (
+	ErrProcessExitedDuringStart = errors.New("Firecracker process exited during startup")
+	ErrOrphanedResources        = errors.New("orphaned fire-fuse resources detected")
+)
 
 type managedProcess interface {
 	PID() int
@@ -45,6 +53,8 @@ type dependencies struct {
 	launch           func(context.Context, firecracker.JailLayout) (managedProcess, error)
 	processIdentity  func(int) (microvm.ProcessIdentity, error)
 	terminateProcess func(context.Context, microvm.ProcessIdentity, time.Duration, time.Duration) (processTerminationResult, error)
+	readJailRoot     func(string) ([]os.DirEntry, error)
+	listInterfaces   func() ([]net.Interface, error)
 	newClient        func(string) (bootClient, error)
 	network          *networkDependencies
 }
@@ -132,6 +142,8 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 		},
 		processIdentity:  readLinuxProcessIdentity,
 		terminateProcess: terminateVerifiedLinuxProcess,
+		readJailRoot:     os.ReadDir,
+		listInterfaces:   net.Interfaces,
 		newClient: func(socketPath string) (bootClient, error) {
 			return firecracker.NewClient(socketPath)
 		},
@@ -161,6 +173,82 @@ func newSupervisorWithDependencies(cfg config.Config, deps dependencies) *Superv
 func (s *Supervisor) Validate(spec microvm.CreateSpec) error {
 	_, err := s.config.GetProfile(spec.Profile)
 	return classifyProfileError(err)
+}
+
+// CheckForOrphans identifies resources in fire-fuse's reserved namespaces that
+// have no durable owner. It never mutates or deletes the discovered resources.
+func (s *Supervisor) CheckForOrphans(machines []microvm.Machine) error {
+	if s.deps.readJailRoot == nil || s.deps.listInterfaces == nil {
+		return errors.New("inspect orphaned resources: inventory dependencies are unavailable")
+	}
+
+	expectedJails := make(map[string]struct{})
+	expectedTAPs := make(map[string]struct{})
+	jailRoot := filepath.Join(s.config.RuntimeDir, filepath.Base(s.config.FirecrackerBin))
+	for _, machine := range machines {
+		if err := machine.Runtime.Validate(); err != nil {
+			return fmt.Errorf("validate runtime ownership for orphan detection: %w", err)
+		}
+		if machine.Runtime.JailPrepared {
+			if err := firecracker.ValidateVMID(machine.ID); err != nil {
+				return fmt.Errorf("derive owned jail for orphan detection: %w", err)
+			}
+			expectedJails[machine.ID] = struct{}{}
+		}
+		if machine.Runtime.TAPCreated {
+			tapName, err := network.TAPName(machine.ID)
+			if err != nil {
+				return fmt.Errorf("derive owned TAP name for orphan detection: %w", err)
+			}
+			if machine.Runtime.TAPName != tapName {
+				return fmt.Errorf(
+					"validate TAP ownership for orphan detection: persisted name %q does not match %q",
+					machine.Runtime.TAPName,
+					tapName,
+				)
+			}
+			expectedTAPs[tapName] = struct{}{}
+		}
+	}
+
+	var orphanJails []string
+	entries, err := s.deps.readJailRoot(jailRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inventory fire-fuse jail root: %w", err)
+	}
+	for _, entry := range entries {
+		_, expected := expectedJails[entry.Name()]
+		safeDirectory := entry.IsDir() && entry.Type()&os.ModeSymlink == 0
+		if !expected || !safeDirectory {
+			orphanJails = append(orphanJails, filepath.Join(jailRoot, entry.Name()))
+		}
+	}
+
+	interfaces, err := s.deps.listInterfaces()
+	if err != nil {
+		return fmt.Errorf("inventory host network interfaces: %w", err)
+	}
+	var orphanTAPs []string
+	for _, hostInterface := range interfaces {
+		if !network.IsManagedTAPName(hostInterface.Name) {
+			continue
+		}
+		if _, expected := expectedTAPs[hostInterface.Name]; !expected {
+			orphanTAPs = append(orphanTAPs, hostInterface.Name)
+		}
+	}
+
+	if len(orphanJails) == 0 && len(orphanTAPs) == 0 {
+		return nil
+	}
+	sort.Strings(orphanJails)
+	sort.Strings(orphanTAPs)
+	return fmt.Errorf(
+		"%w: jail paths [%s]; TAP names [%s]",
+		ErrOrphanedResources,
+		strings.Join(orphanJails, ", "),
+		strings.Join(orphanTAPs, ", "),
+	)
 }
 
 // Recover safely releases host resources recorded by a previous fire-fuse

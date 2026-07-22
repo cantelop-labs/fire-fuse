@@ -149,7 +149,9 @@ signal. Stale process identities are never signaled. Cleanup checkpoints each
 released firewall, TAP, address, and jail resource in SQLite; any incomplete
 recovery prevents the HTTP listener from opening. Jail and socket paths remain
 derived from trusted host configuration rather than persisted as authoritative
-paths.
+paths. Startup also inventories the reserved jail directory and deterministic
+TAP namespace. Unowned resources are reported and block startup, but are not
+automatically deleted.
 
 DNS configuration is intentionally outside the orchestrator's minimal scope.
 Guest images may provide their own resolver configuration.

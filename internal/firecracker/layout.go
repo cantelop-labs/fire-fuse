@@ -52,8 +52,8 @@ func NewJailLayout(chrootBaseDir, firecrackerBin, vmID string) (JailLayout, erro
 	if firecrackerBin == string(filepath.Separator) {
 		return JailLayout{}, fmt.Errorf("%w: Firecracker binary cannot be the filesystem root", ErrInvalidJailLayout)
 	}
-	if !vmIDPattern.MatchString(vmID) {
-		return JailLayout{}, fmt.Errorf("%w: invalid VM ID %q", ErrInvalidJailLayout, vmID)
+	if err := ValidateVMID(vmID); err != nil {
+		return JailLayout{}, err
 	}
 
 	executableName := filepath.Base(firecrackerBin)
@@ -61,6 +61,14 @@ func NewJailLayout(chrootBaseDir, firecrackerBin, vmID string) (JailLayout, erro
 		return JailLayout{}, fmt.Errorf("%w: invalid executable name %q", ErrInvalidJailLayout, executableName)
 	}
 	return buildJailLayout(chrootBaseDir, executableName, vmID)
+}
+
+// ValidateVMID checks the identifier grammar used to derive jail paths.
+func ValidateVMID(vmID string) error {
+	if !vmIDPattern.MatchString(vmID) {
+		return fmt.Errorf("%w: invalid VM ID %q", ErrInvalidJailLayout, vmID)
+	}
+	return nil
 }
 
 func buildJailLayout(chrootBaseDir, executableName, vmID string) (JailLayout, error) {
@@ -103,8 +111,8 @@ func (l JailLayout) validate() error {
 	if !executableNamePattern.MatchString(l.ExecutableName) {
 		return fmt.Errorf("%w: invalid executable name %q", ErrInvalidJailLayout, l.ExecutableName)
 	}
-	if !vmIDPattern.MatchString(l.VMID) {
-		return fmt.Errorf("%w: invalid VM ID %q", ErrInvalidJailLayout, l.VMID)
+	if err := ValidateVMID(l.VMID); err != nil {
+		return err
 	}
 
 	expected, err := buildJailLayout(l.ChrootBaseDir, l.ExecutableName, l.VMID)

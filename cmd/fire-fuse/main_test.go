@@ -15,6 +15,16 @@ type fakeRuntimeRecoverer struct {
 	err      error
 }
 
+type fakeOrphanChecker struct {
+	machines []microvm.Machine
+	err      error
+}
+
+func (f *fakeOrphanChecker) CheckForOrphans(machines []microvm.Machine) error {
+	f.machines = append([]microvm.Machine(nil), machines...)
+	return f.err
+}
+
 func (f *fakeRuntimeRecoverer) Recover(
 	_ context.Context,
 	machine microvm.Machine,
@@ -127,5 +137,23 @@ func TestRecoverPersistedRuntimesLeavesRetryableOwnershipOnFailure(t *testing.T)
 	}
 	if stored.State != microvm.StateStopping || stored.Runtime != machine.Runtime {
 		t.Errorf("stored machine after failure = %#v, want stopping with ownership", stored)
+	}
+}
+
+func TestCheckForOrphanedResources(t *testing.T) {
+	store := microvm.NewMemoryStore()
+	machine := microvm.Machine{ID: "vm-test", State: microvm.StateTerminated}
+	if err := store.Create(machine); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	wantErr := errors.New("orphaned resources")
+	checker := &fakeOrphanChecker{err: wantErr}
+
+	err := checkForOrphanedResources(store, checker)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("checkForOrphanedResources() error = %v, want orphan error", err)
+	}
+	if len(checker.machines) != 1 || checker.machines[0].ID != machine.ID {
+		t.Errorf("checked machines = %#v, want %s", checker.machines, machine.ID)
 	}
 }

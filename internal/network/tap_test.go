@@ -60,6 +60,28 @@ func TestTAPNameRejectsInvalidVMID(t *testing.T) {
 	}
 }
 
+func TestIsManagedTAPName(t *testing.T) {
+	managed, err := TAPName("vm-test")
+	if err != nil {
+		t.Fatalf("TAPName() error = %v", err)
+	}
+	for _, test := range []struct {
+		name string
+		want bool
+	}{
+		{name: managed, want: true},
+		{name: "eth0"},
+		{name: "ff0123456789ab"},
+		{name: "ff0123456789abcd"},
+		{name: "FF0123456789abc"},
+		{name: "ff0123456789abg"},
+	} {
+		if got := IsManagedTAPName(test.name); got != test.want {
+			t.Errorf("IsManagedTAPName(%q) = %t, want %t", test.name, got, test.want)
+		}
+	}
+}
+
 func TestTAPManagerCreateAndDelete(t *testing.T) {
 	runner := &scriptedRunner{}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)

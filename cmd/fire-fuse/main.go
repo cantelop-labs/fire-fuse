@@ -53,6 +53,13 @@ func main() {
 		}
 		os.Exit(1)
 	}
+	if err := checkForOrphanedResources(store, runtimeSupervisor); err != nil {
+		logger.Error("orphaned host resources prevent startup", "error", err)
+		if closeErr := store.Close(); closeErr != nil {
+			logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", closeErr)
+		}
+		os.Exit(1)
+	}
 	lifecycle := microvm.NewServiceWithSupervisor(store, runtimeSupervisor)
 	server := &http.Server{
 		Addr: *listenAddress,
@@ -111,6 +118,21 @@ func main() {
 
 type runtimeRecoverer interface {
 	Recover(context.Context, microvm.Machine, microvm.RuntimeCheckpoint) error
+}
+
+type orphanChecker interface {
+	CheckForOrphans([]microvm.Machine) error
+}
+
+func checkForOrphanedResources(store microvm.Store, checker orphanChecker) error {
+	machines, err := store.List()
+	if err != nil {
+		return fmt.Errorf("list persisted microVMs for orphan detection: %w", err)
+	}
+	if err := checker.CheckForOrphans(machines); err != nil {
+		return fmt.Errorf("check fire-fuse resource ownership: %w", err)
+	}
+	return nil
 }
 
 // recoverPersistedRuntimes completes interrupted cleanup before the API starts.

@@ -1,0 +1,94 @@
+package supervisor
+
+import (
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stepandel/fire-fuse/internal/microvm"
+	"github.com/stepandel/fire-fuse/internal/network"
+)
+
+func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
+	cfg := testConfig()
+	cfg.RuntimeDir = t.TempDir()
+	jailRoot := filepath.Join(cfg.RuntimeDir, filepath.Base(cfg.FirecrackerBin))
+	for _, id := range []string{"vm-known", "vm-orphan"} {
+		if err := os.MkdirAll(filepath.Join(jailRoot, id), 0o700); err != nil {
+			t.Fatalf("MkdirAll(%s) error = %v", id, err)
+		}
+	}
+	knownTAP, err := network.TAPName("vm-known")
+	if err != nil {
+		t.Fatalf("known TAPName() error = %v", err)
+	}
+	orphanTAP, err := network.TAPName("vm-orphan")
+	if err != nil {
+		t.Fatalf("orphan TAPName() error = %v", err)
+	}
+	supervisor := newSupervisor(cfg, dependencies{
+		readJailRoot: os.ReadDir,
+		listInterfaces: func() ([]net.Interface, error) {
+			return []net.Interface{{Name: "eth0"}, {Name: knownTAP}, {Name: orphanTAP}}, nil
+		},
+	})
+	machine := testMachine()
+	machine.ID = "vm-known"
+	machine.Runtime = microvm.RuntimeOwnership{
+		JailPrepared:     true,
+		AddressAllocated: true,
+		TAPCreated:       true,
+		TAPName:          knownTAP,
+		Network: microvm.NetworkAssignment{
+			GuestIP:   "172.16.0.2",
+			GatewayIP: "172.16.0.1",
+			Subnet:    "172.16.0.0/30",
+			GuestMAC:  "02:fc:ac:10:00:02",
+		},
+	}
+
+	err = supervisor.CheckForOrphans([]microvm.Machine{machine})
+	if !errors.Is(err, ErrOrphanedResources) {
+		t.Fatalf("CheckForOrphans() error = %v, want ErrOrphanedResources", err)
+	}
+	orphanJail := filepath.Join(jailRoot, "vm-orphan")
+	if !strings.Contains(err.Error(), orphanJail) || !strings.Contains(err.Error(), orphanTAP) {
+		t.Errorf("CheckForOrphans() error = %v, want orphan jail and TAP", err)
+	}
+	if strings.Contains(err.Error(), filepath.Join(jailRoot, "vm-known")) {
+		t.Errorf("CheckForOrphans() reported owned jail: %v", err)
+	}
+}
+
+func TestSupervisorOrphanInventoryAllowsCleanHost(t *testing.T) {
+	cfg := testConfig()
+	cfg.RuntimeDir = t.TempDir()
+	supervisor := newSupervisor(cfg, dependencies{
+		readJailRoot: func(string) ([]os.DirEntry, error) { return nil, os.ErrNotExist },
+		listInterfaces: func() ([]net.Interface, error) {
+			return []net.Interface{{Name: "lo"}, {Name: "eth0"}}, nil
+		},
+	})
+
+	if err := supervisor.CheckForOrphans(nil); err != nil {
+		t.Fatalf("CheckForOrphans() error = %v", err)
+	}
+}
+
+func TestSupervisorOrphanInventoryReportsReadFailures(t *testing.T) {
+	wantErr := errors.New("inventory failed")
+	supervisor := newSupervisor(testConfig(), dependencies{
+		readJailRoot: func(string) ([]os.DirEntry, error) { return nil, wantErr },
+		listInterfaces: func() ([]net.Interface, error) {
+			t.Fatal("interfaces listed after jail inventory failure")
+			return nil, nil
+		},
+	})
+
+	if err := supervisor.CheckForOrphans(nil); !errors.Is(err, wantErr) {
+		t.Fatalf("CheckForOrphans() error = %v, want inventory error", err)
+	}
+}
