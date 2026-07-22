@@ -45,6 +45,9 @@ the complete host preflight contract, and removes the directory afterward. Its
 lifecycle test starts one 1-vCPU, 128-MiB microVM through the production
 supervisor, verifies its durable process, jail, TAP, and firewall ownership,
 terminates it, and checks that no owned host resources remain.
+The restart test boots the same VM shape in a helper process that exits without
+running cleanup, then verifies that a fresh supervisor safely terminates the
+recorded PID and releases every persisted resource through startup recovery.
 
 The server listens on `127.0.0.1:8080` by default. Its first endpoint reports
 whether the HTTP process is alive:
