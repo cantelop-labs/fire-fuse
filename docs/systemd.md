@@ -99,8 +99,15 @@ The unit narrows access where compatible with those duties:
 - the host filesystem is read-only except managed state and cgroup paths;
 - home directories and the host temporary directory are isolated;
 - kernel tunables, modules, logs, hostname, and clock are protected;
-- address families are limited to Unix, IP, IPv6, and netlink sockets; and
-- privilege-gaining exec transitions are disabled.
+- address families are limited to Unix, IP, IPv6, and netlink sockets.
+
+`NoNewPrivileges` remains disabled. On the qualified Ubuntu 24.04 host,
+enabling it allowed jailer to construct the chroot but made its final
+UID/GID-transitioned Firecracker `exec` fail with `EPERM`. This restores normal
+Linux exec semantics rather than granting a capability by itself. The
+root-owned, non-writable executable hierarchy, strict trusted-path validation,
+loopback API, closed device policy, jailer privilege drop, chroot, and
+Firecracker seccomp boundary remain the compensating controls.
 
 The unit intentionally does not use `PrivateUsers`, `PrivateDevices`, namespace
 restrictions, read-only cgroups, or a guessed capability bounding set. Those

@@ -28,7 +28,7 @@ func TestServiceUnitPreservesRuntimeSafetyBoundaries(t *testing.T) {
 		"Service.DevicePolicy":           {"closed"},
 		"Service.DeviceAllow":            {"/dev/kvm rwm", "/dev/net/tun rwm", "/dev/userfaultfd rwm"},
 		"Service.ReadWritePaths":         {"/var/lib/fire-fuse /sys/fs/cgroup"},
-		"Service.NoNewPrivileges":        {"yes"},
+		"Service.NoNewPrivileges":        {"no"},
 	}
 	for key, values := range want {
 		got := unit[key]

@@ -39,7 +39,9 @@ SyslogIdentifier=fire-fuse
 # ownership changes, and KVM/TUN access. Do not enable PrivateUsers,
 # PrivateDevices, RestrictNamespaces, ProtectControlGroups, or an unverified
 # CapabilityBoundingSet without testing real jailer startup and recovery.
-NoNewPrivileges=yes
+# Jailer must perform its final UID/GID transition and exec Firecracker after
+# constructing the chroot. NoNewPrivileges=yes makes that exec fail with EPERM.
+NoNewPrivileges=no
 PrivateUsers=no
 PrivateDevices=no
 RestrictNamespaces=no
