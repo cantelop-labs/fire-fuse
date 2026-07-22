@@ -98,6 +98,9 @@ missing required values stop startup.
 
 Important checks include:
 
+- The configuration path is clean and absolute. Its configured and resolved
+  parents are trusted, and it resolves to a root-owned regular file that is not
+  group- or world-writable.
 - `jailer_uid` and `jailer_gid` are nonzero and reserved for jailed runtimes.
 - `runtime_dir` names the existing runtime hierarchy.
 - `state_db` names a file, not a directory.
@@ -142,7 +145,8 @@ sudo /usr/local/bin/fire-fuse \
 
 Startup is deliberately fail-closed and proceeds in this order:
 
-1. Validate the loopback listen address and strict configuration.
+1. Validate the loopback listen address and trusted configuration file, then
+   strictly decode its contents.
 2. Run host preflight checks.
 3. Construct the supervisor and exclusively lock the SQLite state store.
 4. Reconcile all interrupted durable runtime ownership.

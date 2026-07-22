@@ -177,7 +177,7 @@ func TestFirecrackerCrashHelper(t *testing.T) {
 
 func crashHelperConfig(t *testing.T) config.Config {
 	t.Helper()
-	cfg, err := config.Load(requiredEnvironment(t, integrationConfigEnv))
+	cfg, err := config.LoadTrusted(requiredEnvironment(t, integrationConfigEnv))
 	if err != nil {
 		t.Fatalf("load crash-helper configuration: %v", err)
 	}

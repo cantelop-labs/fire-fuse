@@ -48,7 +48,7 @@ func newHarness(t *testing.T) harness {
 
 	configPath := requiredEnvironment(t, integrationConfigEnv)
 	profileName := requiredEnvironment(t, integrationProfileEnv)
-	cfg, err := config.Load(configPath)
+	cfg, err := config.LoadTrusted(configPath)
 	if err != nil {
 		t.Fatalf("load integration configuration: %v", err)
 	}
@@ -57,7 +57,7 @@ func newHarness(t *testing.T) harness {
 		t.Fatalf("select integration profile %q: %v", profileName, err)
 	}
 
-	runtimeDir, err := os.MkdirTemp("/tmp", "fire-fuse-integration-")
+	runtimeDir, err := os.MkdirTemp("/run", "fire-fuse-integration-")
 	if err != nil {
 		t.Fatalf("create short integration runtime directory: %v", err)
 	}

@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/stepandel/fire-fuse/internal/hostpath"
 )
 
 const maxProfileNameLength = 64
@@ -88,6 +90,22 @@ type Profile struct {
 	KernelImage string `json:"kernel_image"`
 	RootFSImage string `json:"rootfs_image"`
 	BootArgs    string `json:"boot_args"`
+}
+
+type trustedFileChecker func(string, string) error
+type configLoader func(string) (Config, error)
+
+// LoadTrusted validates the host ownership boundary before decoding a
+// configuration that can select privileged binaries and filesystem paths.
+func LoadTrusted(path string) (Config, error) {
+	return loadTrusted(path, hostpath.CheckTrustedFile, Load)
+}
+
+func loadTrusted(path string, checkTrustedFile trustedFileChecker, load configLoader) (Config, error) {
+	if err := checkTrustedFile("configuration", path); err != nil {
+		return Config{}, fmt.Errorf("validate configuration file trust: %w", err)
+	}
+	return load(path)
 }
 
 // Load decodes one strict JSON document and validates its structure.

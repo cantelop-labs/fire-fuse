@@ -90,6 +90,56 @@ func TestLoadRejectsUnknownField(t *testing.T) {
 	}
 }
 
+func TestLoadTrustedValidatesBeforeDecode(t *testing.T) {
+	wantErr := errors.New("untrusted configuration")
+	loadCalled := false
+	_, err := loadTrusted(
+		"/etc/fire-fuse/config.json",
+		func(field, path string) error {
+			if field != "configuration" || path != "/etc/fire-fuse/config.json" {
+				t.Errorf("trust check = %q %q, want configuration path", field, path)
+			}
+			return wantErr
+		},
+		func(string) (Config, error) {
+			loadCalled = true
+			return Config{}, nil
+		},
+	)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("loadTrusted() error = %v, want trust failure", err)
+	}
+	if loadCalled {
+		t.Fatal("configuration decoder ran after trust validation failed")
+	}
+}
+
+func TestLoadTrustedDecodesAfterValidation(t *testing.T) {
+	wantConfig := validConfig()
+	trustCalled := false
+	loadCalled := false
+	got, err := loadTrusted(
+		"/etc/fire-fuse/config.json",
+		func(string, string) error {
+			trustCalled = true
+			return nil
+		},
+		func(string) (Config, error) {
+			if !trustCalled {
+				t.Fatal("configuration decoder ran before trust validation")
+			}
+			loadCalled = true
+			return wantConfig, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("loadTrusted() error = %v", err)
+	}
+	if !loadCalled || got.FirecrackerBin != wantConfig.FirecrackerBin {
+		t.Fatalf("loadTrusted() = %#v, decoder called %t", got, loadCalled)
+	}
+}
+
 func TestDurationRejectsInvalidJSON(t *testing.T) {
 	tests := []struct {
 		name  string

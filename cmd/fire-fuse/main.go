@@ -21,9 +21,11 @@ import (
 	"github.com/stepandel/fire-fuse/internal/supervisor"
 )
 
+const defaultConfigPath = "/etc/fire-fuse/config.json"
+
 func main() {
 	listenAddress := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
-	configPath := flag.String("config", "config.json", "path to host configuration")
+	configPath := flag.String("config", defaultConfigPath, "absolute path to trusted host configuration")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -31,7 +33,7 @@ func main() {
 		logger.Error("invalid HTTP listen address", "address", *listenAddress, "error", err)
 		os.Exit(1)
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.LoadTrusted(*configPath)
 	if err != nil {
 		logger.Error("could not load configuration", "path", *configPath, "error", err)
 		os.Exit(1)

@@ -25,9 +25,11 @@ The first implementation targets one Linux host with KVM and will own:
 ## Run locally
 
 ```sh
-cp config.example.json config.json
-# Edit config.json to point at this host's binaries and boot images.
-go run ./cmd/fire-fuse -config config.json
+cp config.example.json config.local.json
+# Edit config.local.json to point at this host's binaries and boot images.
+sudo install -d -m 0750 /etc/fire-fuse
+sudo install -m 0600 config.local.json /etc/fire-fuse/config.json
+sudo go run ./cmd/fire-fuse -config /etc/fire-fuse/config.json
 ```
 
 ## Real Firecracker integration tests
@@ -41,14 +43,17 @@ skip:
 ```sh
 sudo --preserve-env=PATH env \
   FIRE_FUSE_INTEGRATION=1 \
-  FIRE_FUSE_INTEGRATION_CONFIG=/absolute/path/to/integration-config.json \
+  FIRE_FUSE_INTEGRATION_CONFIG=/etc/fire-fuse/integration-config.json \
   FIRE_FUSE_INTEGRATION_PROFILE=ubuntu-24 \
   go test -v ./integration
 ```
 
+Install the integration configuration as a root-owned, non-writable regular
+file beneath a trusted hierarchy before running this root-level harness.
+
 The integration configuration uses the normal strict schema to select binaries,
 jailer identity, networking, and boot artifacts. The harness replaces its
-runtime and SQLite paths with a short isolated directory beneath `/tmp`, checks
+runtime and SQLite paths with a short isolated directory beneath `/run`, checks
 the complete host preflight contract, and removes the directory afterward. Its
 lifecycle test starts one 1-vCPU, 128-MiB microVM through the production
 supervisor, verifies its durable process, jail, TAP, and firewall ownership,
