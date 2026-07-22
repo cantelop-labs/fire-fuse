@@ -22,12 +22,12 @@ func TestForwardingManagerApplyAndRemove(t *testing.T) {
 	}
 
 	want := []commandCall{
-		iptablesCall("-A", "filter", "FORWARD", "-i", "ff0123456789abc", "-s", "172.16.0.2/32", "-j", "ACCEPT"),
-		iptablesCall("-A", "filter", "FORWARD", "-o", "ff0123456789abc", "-d", "172.16.0.2/32", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"),
-		iptablesCall("-A", "nat", "POSTROUTING", "-s", "172.16.0.2/32", "-j", "MASQUERADE"),
-		iptablesCall("-D", "nat", "POSTROUTING", "-s", "172.16.0.2/32", "-j", "MASQUERADE"),
-		iptablesCall("-D", "filter", "FORWARD", "-o", "ff0123456789abc", "-d", "172.16.0.2/32", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"),
-		iptablesCall("-D", "filter", "FORWARD", "-i", "ff0123456789abc", "-s", "172.16.0.2/32", "-j", "ACCEPT"),
+		iptablesCall("-A", "filter", "FORWARD", "-m", "comment", "--comment", "fire-fuse:ff0123456789abc", "-i", "ff0123456789abc", "-s", "172.16.0.2/32", "-j", "ACCEPT"),
+		iptablesCall("-A", "filter", "FORWARD", "-m", "comment", "--comment", "fire-fuse:ff0123456789abc", "-o", "ff0123456789abc", "-d", "172.16.0.2/32", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"),
+		iptablesCall("-A", "nat", "POSTROUTING", "-m", "comment", "--comment", "fire-fuse:ff0123456789abc", "-s", "172.16.0.2/32", "-j", "MASQUERADE"),
+		iptablesCall("-D", "nat", "POSTROUTING", "-m", "comment", "--comment", "fire-fuse:ff0123456789abc", "-s", "172.16.0.2/32", "-j", "MASQUERADE"),
+		iptablesCall("-D", "filter", "FORWARD", "-m", "comment", "--comment", "fire-fuse:ff0123456789abc", "-o", "ff0123456789abc", "-d", "172.16.0.2/32", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"),
+		iptablesCall("-D", "filter", "FORWARD", "-m", "comment", "--comment", "fire-fuse:ff0123456789abc", "-i", "ff0123456789abc", "-s", "172.16.0.2/32", "-j", "ACCEPT"),
 	}
 	if !reflect.DeepEqual(runner.calls, want) {
 		t.Errorf("commands = %#v, want %#v", runner.calls, want)
@@ -122,6 +122,9 @@ func TestForwardingManagerValidatesInput(t *testing.T) {
 	}
 	if err := manager.Apply(context.Background(), "tap/name", forwardingTestAllocation()); !errors.Is(err, ErrInvalidForwardingConfig) {
 		t.Fatalf("Apply() error = %v, want ErrInvalidForwardingConfig", err)
+	}
+	if err := manager.Apply(context.Background(), "tap0", forwardingTestAllocation()); !errors.Is(err, ErrInvalidForwardingConfig) {
+		t.Fatalf("Apply() unmanaged TAP error = %v, want ErrInvalidForwardingConfig", err)
 	}
 	if err := manager.Apply(context.Background(), "ff0123456789abc", Allocation{}); !errors.Is(err, ErrInvalidAllocation) {
 		t.Fatalf("Apply() allocation error = %v, want ErrInvalidAllocation", err)

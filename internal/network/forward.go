@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-const firewallRollbackTimeout = 5 * time.Second
+const (
+	firewallRollbackTimeout = 5 * time.Second
+	firewallCommentPrefix   = "fire-fuse:"
+)
 
 var (
 	ErrInvalidForwardingConfig = errors.New("invalid forwarding manager configuration")
@@ -91,21 +94,32 @@ func (m *ForwardingManager) runRule(ctx context.Context, operation string, rule 
 }
 
 func forwardingRules(tapName string, allocation Allocation) ([]firewallRule, error) {
-	if !interfaceNamePattern.MatchString(tapName) {
+	if !IsManagedTAPName(tapName) {
 		return nil, fmt.Errorf("%w: invalid TAP name %q", ErrInvalidForwardingConfig, tapName)
 	}
 	if err := validateAllocation(allocation); err != nil {
 		return nil, err
 	}
 	guestSource := allocation.GuestIP.String() + "/32"
+	comment := []string{"-m", "comment", "--comment", firewallOwnershipComment(tapName)}
 	return []firewallRule{
-		{table: "filter", chain: "FORWARD", args: []string{"-i", tapName, "-s", guestSource, "-j", "ACCEPT"}},
-		{table: "filter", chain: "FORWARD", args: []string{
+		{table: "filter", chain: "FORWARD", args: appendRuleArgs(comment, "-i", tapName, "-s", guestSource, "-j", "ACCEPT")},
+		{table: "filter", chain: "FORWARD", args: appendRuleArgs(comment,
 			"-o", tapName, "-d", guestSource,
 			"-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT",
-		}},
-		{table: "nat", chain: "POSTROUTING", args: []string{"-s", guestSource, "-j", "MASQUERADE"}},
+		)},
+		{table: "nat", chain: "POSTROUTING", args: appendRuleArgs(comment, "-s", guestSource, "-j", "MASQUERADE")},
 	}, nil
+}
+
+func firewallOwnershipComment(tapName string) string {
+	return firewallCommentPrefix + tapName
+}
+
+func appendRuleArgs(prefix []string, args ...string) []string {
+	combined := make([]string, 0, len(prefix)+len(args))
+	combined = append(combined, prefix...)
+	return append(combined, args...)
 }
 
 func reverseRules(rules []firewallRule) []firewallRule {
