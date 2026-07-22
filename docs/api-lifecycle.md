@@ -2,6 +2,8 @@
 
 This document describes the behavior currently implemented by fire-fuse. It is
 an operational contract, not a proposal for future endpoints.
+The same contract is available as a machine-readable
+[OpenAPI 3.1 specification](openapi.yaml).
 
 ## Transport and common behavior
 

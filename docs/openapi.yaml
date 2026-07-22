@@ -1,0 +1,435 @@
+openapi: 3.1.0
+info:
+  title: fire-fuse API
+  version: 1.0.0
+  description: |
+    Loopback-only API for starting, inspecting, and terminating Firecracker
+    microVMs on one host. This specification describes implemented behavior.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Default loopback listener
+security: []
+tags:
+  - name: service
+  - name: microVMs
+paths:
+  /healthz:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [service]
+      operationId: getLiveness
+      summary: Check HTTP process liveness
+      responses:
+        "200":
+          description: The HTTP process is serving requests.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Liveness"
+  /readyz:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [service]
+      operationId: getReadiness
+      summary: Check host readiness
+      description: Reruns the host preflight checks required for lifecycle work.
+      responses:
+        "200":
+          description: Host prerequisites are available.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          $ref: "#/components/responses/NotReady"
+  /v1/vms:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [microVMs]
+      operationId: createMachine
+      summary: Create and boot a microVM
+      description: |
+        Persists a starting record, acquires runtime resources, and waits for
+        Firecracker boot. A 202 response contains a machine already in the
+        running state; this endpoint does not create a background API job.
+        Repeating a successful request creates another microVM.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMachineRequest"
+      responses:
+        "202":
+          description: The microVM booted and its running state is durable.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "400":
+          description: The request is invalid or names an unknown profile.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalidRequest:
+                  value:
+                    error:
+                      code: invalid_request
+                      message: "invalid microVM specification: vCPUs must be at least 1"
+                unknownProfile:
+                  value:
+                    error:
+                      code: unknown_profile
+                      message: requested microVM profile does not exist
+        "429":
+          $ref: "#/components/responses/AdmissionLimit"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RuntimeUnavailable"
+    get:
+      tags: [microVMs]
+      operationId: listMachines
+      summary: List durable microVM records
+      description: Reconciles the liveness of records believed to be running.
+      responses:
+        "200":
+          description: Records returned in stable ID order.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/vms/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [microVMs]
+      operationId: getMachine
+      summary: Inspect one durable microVM record
+      description: Reconciles runtime liveness before returning the record.
+      responses:
+        "200":
+          description: Record returned.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [microVMs]
+      operationId: terminateMachine
+      summary: Terminate one microVM runtime
+      description: |
+        Idempotently stops the process, releases runtime resources, and records
+        the terminated state. The historical lifecycle record is retained.
+      responses:
+        "200":
+          description: Runtime resources are released and state is terminated.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/InvalidState"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RuntimeUnavailable"
+components:
+  headers:
+    RequestID:
+      description: Correlation identifier preserved or generated by fire-fuse.
+      schema:
+        $ref: "#/components/schemas/RequestID"
+  parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Invalid or missing values are replaced by fire-fuse.
+      schema:
+        $ref: "#/components/schemas/RequestID"
+    MachineID:
+      name: id
+      in: path
+      required: true
+      description: Durable microVM identifier.
+      schema:
+        $ref: "#/components/schemas/MachineID"
+  responses:
+    NotReady:
+      description: Host prerequisites are unavailable.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: not_ready
+              message: host prerequisites are unavailable
+    AdmissionLimit:
+      description: A configured VM, total-vCPU, or total-memory limit was reached.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: admission_limit
+              message: host admission limits would be exceeded
+    NotFound:
+      description: No durable record has the requested ID.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: not_found
+              message: microVM not found
+    InvalidState:
+      description: The requested lifecycle transition is invalid.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: invalid_state
+              message: microVM cannot be terminated from its current state
+    RuntimeUnavailable:
+      description: Runtime startup, shutdown, or cleanup did not complete.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: Durable state or another internal operation failed.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    RequestID:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    Liveness:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    Readiness:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ready
+    CreateMachineRequest:
+      type: object
+      additionalProperties: false
+      required: [profile, vcpus, memory_mib]
+      properties:
+        profile:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        vcpus:
+          type: integer
+          minimum: 1
+        memory_mib:
+          type: integer
+          minimum: 1
+    MachineID:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,63}$"
+      examples:
+        - vm-0123456789abcdef0123456789abcdef
+    MachineState:
+      type: string
+      enum:
+        - starting
+        - running
+        - stopping
+        - terminated
+        - failed
+    Machine:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - profile
+        - vcpus
+        - memory_mib
+        - state
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: "#/components/schemas/MachineID"
+        profile:
+          type: string
+        vcpus:
+          type: integer
+          minimum: 1
+        memory_mib:
+          type: integer
+          minimum: 1
+        state:
+          $ref: "#/components/schemas/MachineState"
+        network:
+          $ref: "#/components/schemas/NetworkAssignment"
+        failure:
+          $ref: "#/components/schemas/Failure"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    MachineList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Machine"
+    NetworkAssignment:
+      type: object
+      additionalProperties: false
+      required: [guest_ip, gateway_ip, subnet, guest_mac]
+      properties:
+        guest_ip:
+          type: string
+          format: ipv4
+        gateway_ip:
+          type: string
+          format: ipv4
+        subnet:
+          type: string
+          description: Guest /30 network in CIDR notation.
+          pattern: "^[0-9.]+/30$"
+        guest_mac:
+          type: string
+          pattern: "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$"
+    Failure:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum:
+            - runtime_start_failed
+            - runtime_exited
+        runtime_exit:
+          $ref: "#/components/schemas/RuntimeExit"
+    RuntimeExit:
+      type: object
+      additionalProperties: false
+      required: [pid]
+      properties:
+        pid:
+          type: integer
+          minimum: 1
+        exit_code:
+          type: integer
+        signal:
+          type: string
+          minLength: 1
+      oneOf:
+        - required: [exit_code]
+          not:
+            required: [signal]
+        - required: [signal]
+          not:
+            required: [exit_code]
+    ErrorCode:
+      type: string
+      enum:
+        - invalid_request
+        - unknown_profile
+        - admission_limit
+        - runtime_unavailable
+        - internal_error
+        - not_found
+        - invalid_state
+        - not_ready
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              $ref: "#/components/schemas/ErrorCode"
+            message:
+              type: string
+              minLength: 1
