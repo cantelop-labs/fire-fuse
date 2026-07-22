@@ -1,11 +1,13 @@
 package supervisor
 
 import (
+	"context"
 	"errors"
 	"os"
 	"reflect"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stepandel/fire-fuse/internal/microvm"
 )
@@ -14,11 +16,20 @@ type fakePIDFD struct {
 	operations *[]string
 	signalErr  error
 	closeErr   error
+	wait       func(context.Context) error
 }
 
 func (f *fakePIDFD) Signal(signal syscall.Signal) error {
 	*f.operations = append(*f.operations, "signal "+signal.String())
 	return f.signalErr
+}
+
+func (f *fakePIDFD) Wait(ctx context.Context) error {
+	*f.operations = append(*f.operations, "wait")
+	if f.wait != nil {
+		return f.wait(ctx)
+	}
+	return nil
 }
 
 func (f *fakePIDFD) Close() error {
@@ -196,6 +207,167 @@ func TestSignalVerifiedProcessRejectsEmptyIdentityBeforeOpeningPIDFD(t *testing.
 	}
 	if opened {
 		t.Fatal("pidfd opened for an invalid identity")
+	}
+}
+
+func TestTerminateVerifiedProcessGracefulExit(t *testing.T) {
+	expected := testPersistedProcessIdentity()
+	var operations []string
+	handle := &fakePIDFD{operations: &operations}
+
+	result, err := terminateVerifiedProcess(
+		context.Background(),
+		expected,
+		time.Second,
+		time.Second,
+		func(int) (pidfdHandle, error) {
+			operations = append(operations, "open")
+			return handle, nil
+		},
+		func(microvm.ProcessIdentity) (processIdentityStatus, error) {
+			operations = append(operations, "verify")
+			return processIdentityMatch, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("terminateVerifiedProcess() error = %v", err)
+	}
+	wantResult := processTerminationResult{Status: processIdentityMatch}
+	if result != wantResult {
+		t.Errorf("terminateVerifiedProcess() = %#v, want %#v", result, wantResult)
+	}
+	wantOperations := []string{"open", "verify", "signal terminated", "wait", "close"}
+	if !reflect.DeepEqual(operations, wantOperations) {
+		t.Errorf("operations = %v, want %v", operations, wantOperations)
+	}
+}
+
+func TestTerminateVerifiedProcessForceKillsAfterGraceTimeout(t *testing.T) {
+	expected := testPersistedProcessIdentity()
+	var operations []string
+	waits := 0
+	handle := &fakePIDFD{
+		operations: &operations,
+		wait: func(ctx context.Context) error {
+			waits++
+			if waits == 1 {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return nil
+		},
+	}
+
+	result, err := terminateVerifiedProcess(
+		context.Background(),
+		expected,
+		time.Millisecond,
+		time.Second,
+		func(int) (pidfdHandle, error) {
+			operations = append(operations, "open")
+			return handle, nil
+		},
+		func(microvm.ProcessIdentity) (processIdentityStatus, error) {
+			operations = append(operations, "verify")
+			return processIdentityMatch, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("terminateVerifiedProcess() error = %v", err)
+	}
+	wantResult := processTerminationResult{Status: processIdentityMatch, Forced: true}
+	if result != wantResult {
+		t.Errorf("terminateVerifiedProcess() = %#v, want %#v", result, wantResult)
+	}
+	wantOperations := []string{
+		"open", "verify", "signal terminated", "wait", "signal killed", "wait", "close",
+	}
+	if !reflect.DeepEqual(operations, wantOperations) {
+		t.Errorf("operations = %v, want %v", operations, wantOperations)
+	}
+}
+
+func TestTerminateVerifiedProcessDoesNotSignalStaleIdentity(t *testing.T) {
+	expected := testPersistedProcessIdentity()
+	var operations []string
+	handle := &fakePIDFD{operations: &operations}
+
+	result, err := terminateVerifiedProcess(
+		context.Background(),
+		expected,
+		time.Second,
+		time.Second,
+		func(int) (pidfdHandle, error) {
+			operations = append(operations, "open")
+			return handle, nil
+		},
+		func(microvm.ProcessIdentity) (processIdentityStatus, error) {
+			operations = append(operations, "verify")
+			return processIdentityReusedPID, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("terminateVerifiedProcess() error = %v", err)
+	}
+	if result.Status != processIdentityReusedPID || result.Forced {
+		t.Errorf("terminateVerifiedProcess() = %#v, want reused PID without force", result)
+	}
+	if want := []string{"open", "verify", "close"}; !reflect.DeepEqual(operations, want) {
+		t.Errorf("operations = %v, want %v", operations, want)
+	}
+}
+
+func TestTerminateVerifiedProcessRequiresForcedExitConfirmation(t *testing.T) {
+	expected := testPersistedProcessIdentity()
+	var operations []string
+	handle := &fakePIDFD{
+		operations: &operations,
+		wait: func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+
+	result, err := terminateVerifiedProcess(
+		context.Background(),
+		expected,
+		time.Millisecond,
+		time.Millisecond,
+		func(int) (pidfdHandle, error) { return handle, nil },
+		func(microvm.ProcessIdentity) (processIdentityStatus, error) {
+			return processIdentityMatch, nil
+		},
+	)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("terminateVerifiedProcess() error = %v, want deadline exceeded", err)
+	}
+	if !result.Forced {
+		t.Error("terminateVerifiedProcess() did not record SIGKILL escalation")
+	}
+	wantOperations := []string{"signal terminated", "wait", "signal killed", "wait", "close"}
+	if !reflect.DeepEqual(operations, wantOperations) {
+		t.Errorf("operations = %v, want %v", operations, wantOperations)
+	}
+}
+
+func TestTerminateVerifiedProcessRejectsInvalidTimeouts(t *testing.T) {
+	opened := false
+	_, err := terminateVerifiedProcess(
+		context.Background(),
+		testPersistedProcessIdentity(),
+		0,
+		time.Second,
+		func(int) (pidfdHandle, error) {
+			opened = true
+			return nil, nil
+		},
+		func(microvm.ProcessIdentity) (processIdentityStatus, error) { return processIdentityMatch, nil },
+	)
+	if !errors.Is(err, ErrInvalidTerminationTimeout) {
+		t.Fatalf("terminateVerifiedProcess() error = %v, want invalid timeout", err)
+	}
+	if opened {
+		t.Fatal("pidfd opened with invalid termination timeouts")
 	}
 }
 
