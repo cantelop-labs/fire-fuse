@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stepandel/fire-fuse/internal/config"
+	"github.com/stepandel/fire-fuse/internal/firecracker"
 	"github.com/stepandel/fire-fuse/internal/preflight"
 )
 
@@ -58,7 +59,7 @@ func newHarness(t *testing.T) harness {
 		t.Fatalf("select integration profile %q: %v", profileName, err)
 	}
 
-	runtimeDir, err := os.MkdirTemp("/run", "fire-fuse-integration-")
+	runtimeDir, err := os.MkdirTemp("/run", "ff-")
 	if err != nil {
 		t.Fatalf("create short integration runtime directory: %v", err)
 	}
@@ -72,6 +73,13 @@ func newHarness(t *testing.T) harness {
 	cfg.Profiles = map[string]config.Profile{profileName: profile}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("validate isolated integration configuration: %v", err)
+	}
+	if _, err := firecracker.NewJailLayout(
+		cfg.RuntimeDir,
+		cfg.FirecrackerBin,
+		"00000000-0000-4000-8000-000000000000",
+	); err != nil {
+		t.Fatalf("isolated integration runtime cannot fit a Firecracker jail layout: %v", err)
 	}
 
 	return harness{Config: cfg, Profile: profileName}
