@@ -59,7 +59,7 @@ func newHarness(t *testing.T) harness {
 		t.Fatalf("select integration profile %q: %v", profileName, err)
 	}
 
-	runtimeDir, err := os.MkdirTemp("/run", "ff-")
+	runtimeDir, err := os.MkdirTemp("/var", "ff-")
 	if err != nil {
 		t.Fatalf("create short integration runtime directory: %v", err)
 	}

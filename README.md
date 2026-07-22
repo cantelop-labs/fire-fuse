@@ -58,7 +58,7 @@ file beneath a trusted hierarchy before running this root-level harness.
 
 The integration configuration uses the normal strict schema to select binaries,
 jailer identity, networking, and boot artifacts. The harness replaces its
-runtime and SQLite paths with a short isolated directory beneath `/run`, checks
+runtime and SQLite paths with a short isolated directory beneath `/var`, checks
 the complete host preflight contract, and removes the directory afterward. Its
 lifecycle test starts one 1-vCPU, 128-MiB microVM through the production
 supervisor, verifies its durable process, jail, TAP, and firewall ownership,
