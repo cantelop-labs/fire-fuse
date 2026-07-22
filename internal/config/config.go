@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const maxProfileNameLength = 64
@@ -36,6 +37,7 @@ type Config struct {
 	StateDB        string             `json:"state_db"`
 	Network        NetworkConfig      `json:"network"`
 	Limits         LimitsConfig       `json:"limits"`
+	Timeouts       TimeoutsConfig     `json:"timeouts"`
 	Profiles       map[string]Profile `json:"profiles"`
 }
 
@@ -52,6 +54,33 @@ type LimitsConfig struct {
 	MaxTotalVCPUs       int `json:"max_total_vcpus"`
 	MaxTotalMemoryMiB   int `json:"max_total_memory_mib"`
 	MaxConcurrentStarts int `json:"max_concurrent_starts"`
+}
+
+// Duration is a human-readable duration decoded using time.ParseDuration.
+type Duration time.Duration
+
+// UnmarshalJSON requires durations to be JSON strings such as "5s" or "2m".
+func (d *Duration) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return fmt.Errorf("duration must be a string: %w", err)
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", value, err)
+	}
+	*d = Duration(parsed)
+	return nil
+}
+
+// TimeoutsConfig defines deadlines for bounded host-side operations.
+type TimeoutsConfig struct {
+	Startup        Duration `json:"startup"`
+	APISocket      Duration `json:"api_socket"`
+	ShutdownGrace  Duration `json:"shutdown_grace"`
+	ShutdownForce  Duration `json:"shutdown_force"`
+	Cleanup        Duration `json:"cleanup"`
+	ServerShutdown Duration `json:"server_shutdown"`
 }
 
 // Profile selects the immutable boot artifacts for one class of microVM.
@@ -121,6 +150,9 @@ func (c Config) Validate() error {
 	if err := validateLimits(c.Limits, c.Network.AddressPool); err != nil {
 		return err
 	}
+	if err := validateTimeouts(c.Timeouts); err != nil {
+		return err
+	}
 	if len(c.Profiles) == 0 {
 		return fmt.Errorf("%w: at least one profile is required", ErrInvalid)
 	}
@@ -145,6 +177,26 @@ func (c Config) Validate() error {
 		}
 	}
 
+	return nil
+}
+
+func validateTimeouts(timeouts TimeoutsConfig) error {
+	fields := []struct {
+		name  string
+		value Duration
+	}{
+		{name: "timeouts.startup", value: timeouts.Startup},
+		{name: "timeouts.api_socket", value: timeouts.APISocket},
+		{name: "timeouts.shutdown_grace", value: timeouts.ShutdownGrace},
+		{name: "timeouts.shutdown_force", value: timeouts.ShutdownForce},
+		{name: "timeouts.cleanup", value: timeouts.Cleanup},
+		{name: "timeouts.server_shutdown", value: timeouts.ServerShutdown},
+	}
+	for _, field := range fields {
+		if field.value <= 0 {
+			return fmt.Errorf("%w: %s must be positive", ErrInvalid, field.name)
+		}
+	}
 	return nil
 }
 

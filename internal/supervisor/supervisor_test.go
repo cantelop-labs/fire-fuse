@@ -880,6 +880,14 @@ func testConfig() config.Config {
 			MaxTotalMemoryMiB:   32768,
 			MaxConcurrentStarts: 2,
 		},
+		Timeouts: config.TimeoutsConfig{
+			Startup:        config.Duration(30 * time.Second),
+			APISocket:      config.Duration(5 * time.Second),
+			ShutdownGrace:  config.Duration(5 * time.Second),
+			ShutdownForce:  config.Duration(5 * time.Second),
+			Cleanup:        config.Duration(5 * time.Second),
+			ServerShutdown: config.Duration(5 * time.Second),
+		},
 		Profiles: map[string]config.Profile{
 			"ubuntu-24": {
 				KernelImage: "/images/vmlinux",

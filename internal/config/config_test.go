@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoad(t *testing.T) {
@@ -27,6 +28,14 @@ func TestLoad(t *testing.T) {
     "max_total_vcpus": 32,
     "max_total_memory_mib": 32768,
     "max_concurrent_starts": 2
+  },
+  "timeouts": {
+    "startup": "30s",
+    "api_socket": "5s",
+    "shutdown_grace": "5s",
+    "shutdown_force": "5s",
+    "cleanup": "5s",
+    "server_shutdown": "5s"
   },
   "profiles": {
     "ubuntu-24": {
@@ -58,6 +67,9 @@ func TestLoad(t *testing.T) {
 	if cfg.Limits.MaxVMs != 32 || cfg.Limits.MaxConcurrentStarts != 2 {
 		t.Errorf("Limits = %#v", cfg.Limits)
 	}
+	if got := time.Duration(cfg.Timeouts.Startup); got != 30*time.Second {
+		t.Errorf("Timeouts.Startup = %s, want 30s", got)
+	}
 	profile, err := cfg.GetProfile("ubuntu-24")
 	if err != nil {
 		t.Fatalf("GetProfile() error = %v", err)
@@ -75,6 +87,25 @@ func TestLoadRejectsUnknownField(t *testing.T) {
 
 	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("Load() error = %v, want unknown field error", err)
+	}
+}
+
+func TestDurationRejectsInvalidJSON(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "number", value: `5000`},
+		{name: "invalid string", value: `"soon"`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var duration Duration
+			if err := duration.UnmarshalJSON([]byte(test.value)); err == nil {
+				t.Fatalf("UnmarshalJSON(%s) error = nil", test.value)
+			}
+		})
 	}
 }
 
@@ -113,6 +144,12 @@ func TestValidate(t *testing.T) {
 			c.Network.AddressPool = "172.16.0.0/30"
 			c.Limits.MaxVMs = 2
 		}},
+		{name: "missing startup timeout", change: func(c *Config) { c.Timeouts.Startup = 0 }},
+		{name: "negative API socket timeout", change: func(c *Config) { c.Timeouts.APISocket = Duration(-time.Second) }},
+		{name: "missing shutdown grace timeout", change: func(c *Config) { c.Timeouts.ShutdownGrace = 0 }},
+		{name: "missing shutdown force timeout", change: func(c *Config) { c.Timeouts.ShutdownForce = 0 }},
+		{name: "missing cleanup timeout", change: func(c *Config) { c.Timeouts.Cleanup = 0 }},
+		{name: "missing server shutdown timeout", change: func(c *Config) { c.Timeouts.ServerShutdown = 0 }},
 		{name: "no profiles", change: func(c *Config) { c.Profiles = nil }},
 		{name: "unsafe profile name", change: func(c *Config) {
 			c.Profiles = map[string]Profile{"../ubuntu": validProfile()}
@@ -177,6 +214,14 @@ func validConfig() Config {
 			MaxTotalVCPUs:       32,
 			MaxTotalMemoryMiB:   32768,
 			MaxConcurrentStarts: 2,
+		},
+		Timeouts: TimeoutsConfig{
+			Startup:        Duration(30 * time.Second),
+			APISocket:      Duration(5 * time.Second),
+			ShutdownGrace:  Duration(5 * time.Second),
+			ShutdownForce:  Duration(5 * time.Second),
+			Cleanup:        Duration(5 * time.Second),
+			ServerShutdown: Duration(5 * time.Second),
 		},
 		Profiles: map[string]Profile{
 			"ubuntu-24": validProfile(),

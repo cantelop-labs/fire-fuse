@@ -16,6 +16,14 @@
     "max_total_memory_mib": 32768,
     "max_concurrent_starts": 2
   },
+  "timeouts": {
+    "startup": "30s",
+    "api_socket": "5s",
+    "shutdown_grace": "5s",
+    "shutdown_force": "5s",
+    "cleanup": "5s",
+    "server_shutdown": "5s"
+  },
   "profiles": {
     "ubuntu-24": {
       "kernel_image": "/var/lib/fire-fuse/images/vmlinux-6.1",

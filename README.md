@@ -99,6 +99,12 @@ enforced before a lifecycle record reserves capacity. Concurrent starts wait on
 a context-aware gate. The VM ceiling cannot exceed the number of /30 guest
 networks in the configured address pool.
 
+The required `timeouts` object uses duration strings such as `"5s"` and
+declares bounds for the full startup operation, API socket readiness, graceful
+and forced process shutdown, cleanup/rollback work, and HTTP server shutdown.
+All durations must be positive. They are validated now and will be wired into
+their operations in the following implementation steps.
+
 The jailer identity must use a non-root UID and GID. Per-VM jail paths follow
 `RUNTIME_DIR/FIRECRACKER_NAME/VM_ID/root`, with only that VM-specific directory
 eligible for eventual cleanup.
