@@ -145,7 +145,8 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 		return Machine{}, ErrSupervisorUnavailable
 	}
 
-	runtime, err := s.supervisor.Start(ctx, machine)
+	checkpoint := s.runtimeCheckpoint(id)
+	runtime, err := s.supervisor.Start(ctx, machine, checkpoint)
 	if err != nil {
 		startErr := classifyRuntimeStartError(err)
 		failed, transitionErr := s.store.Fail(id, Failure{Reason: FailureRuntimeStart}, s.now().UTC())
@@ -164,11 +165,21 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 		return running, nil
 	}
 
-	cleanupErr := s.supervisor.Stop(ctx, machine)
+	cleanupErr := s.supervisor.Stop(ctx, machine, checkpoint)
 	return Machine{}, errors.Join(
 		wrapStateStoreError("mark microVM running", err),
 		wrapCleanupError(cleanupErr),
 	)
+}
+
+func (s *Service) runtimeCheckpoint(id string) RuntimeCheckpoint {
+	return func(ownership RuntimeOwnership) error {
+		_, err := s.store.CheckpointRuntime(id, ownership, s.now().UTC())
+		if err != nil {
+			return wrapStateStoreError("checkpoint microVM runtime ownership", err)
+		}
+		return nil
+	}
 }
 
 func (s *Service) observeRuntimeExit(id string) {
@@ -211,7 +222,10 @@ func (s *Service) Terminate(ctx context.Context, id string) (Machine, error) {
 			continue
 		case StateStopping:
 			if s.supervisor != nil {
-				if err := s.supervisor.Stop(ctx, machine); err != nil {
+				if err := s.supervisor.Stop(ctx, machine, s.runtimeCheckpoint(id)); err != nil {
+					if errors.Is(err, ErrStateStore) {
+						return Machine{}, err
+					}
 					return machine, errors.Join(
 						ErrRuntimeUnavailable,
 						fmt.Errorf("stop microVM runtime: %w", err),

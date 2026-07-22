@@ -8,13 +8,15 @@ import (
 )
 
 type fakeSupervisor struct {
-	validate    func(CreateSpec) error
-	start       func(context.Context, Machine) error
-	runtime     RuntimeInfo
-	stop        func(context.Context, Machine) error
-	isRunning   func(string) bool
-	runtimeDone func(string) (<-chan struct{}, bool)
-	runtimeExit func(string) (RuntimeExit, bool)
+	validate            func(CreateSpec) error
+	start               func(context.Context, Machine) error
+	startWithCheckpoint func(context.Context, Machine, RuntimeCheckpoint) error
+	runtime             RuntimeInfo
+	stop                func(context.Context, Machine) error
+	stopWithCheckpoint  func(context.Context, Machine, RuntimeCheckpoint) error
+	isRunning           func(string) bool
+	runtimeDone         func(string) (<-chan struct{}, bool)
+	runtimeExit         func(string) (RuntimeExit, bool)
 }
 
 func (s fakeSupervisor) Validate(spec CreateSpec) error {
@@ -33,11 +35,17 @@ func (s failRunningStore) Activate(string, RuntimeInfo, time.Time) (Machine, err
 	return Machine{}, s.err
 }
 
-func (s fakeSupervisor) Start(ctx context.Context, machine Machine) (RuntimeInfo, error) {
+func (s fakeSupervisor) Start(ctx context.Context, machine Machine, checkpoint RuntimeCheckpoint) (RuntimeInfo, error) {
+	if s.startWithCheckpoint != nil {
+		return s.runtime, s.startWithCheckpoint(ctx, machine, checkpoint)
+	}
 	return s.runtime, s.start(ctx, machine)
 }
 
-func (s fakeSupervisor) Stop(ctx context.Context, machine Machine) error {
+func (s fakeSupervisor) Stop(ctx context.Context, machine Machine, checkpoint RuntimeCheckpoint) error {
+	if s.stopWithCheckpoint != nil {
+		return s.stopWithCheckpoint(ctx, machine, checkpoint)
+	}
 	return s.stop(ctx, machine)
 }
 

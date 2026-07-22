@@ -30,7 +30,11 @@ func (r *fakeRuntime) Validate(microvm.CreateSpec) error {
 	return r.validateErr
 }
 
-func (r *fakeRuntime) Start(_ context.Context, machine microvm.Machine) (microvm.RuntimeInfo, error) {
+func (r *fakeRuntime) Start(
+	_ context.Context,
+	machine microvm.Machine,
+	_ microvm.RuntimeCheckpoint,
+) (microvm.RuntimeInfo, error) {
 	r.starts = append(r.starts, machine)
 	if r.startErr != nil {
 		return microvm.RuntimeInfo{}, r.startErr
@@ -39,7 +43,11 @@ func (r *fakeRuntime) Start(_ context.Context, machine microvm.Machine) (microvm
 	return microvm.RuntimeInfo{}, nil
 }
 
-func (r *fakeRuntime) Stop(_ context.Context, machine microvm.Machine) error {
+func (r *fakeRuntime) Stop(
+	_ context.Context,
+	machine microvm.Machine,
+	_ microvm.RuntimeCheckpoint,
+) error {
 	r.stops = append(r.stops, machine)
 	call := len(r.stops) - 1
 	if call < len(r.stopErrors) && r.stopErrors[call] != nil {

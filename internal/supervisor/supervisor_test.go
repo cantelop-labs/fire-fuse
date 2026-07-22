@@ -28,6 +28,10 @@ type fakeProcess struct {
 	onStop    func()
 }
 
+var discardRuntimeCheckpoint microvm.RuntimeCheckpoint = func(microvm.RuntimeOwnership) error {
+	return nil
+}
+
 func newFakeProcess() *fakeProcess {
 	return &fakeProcess{done: make(chan struct{})}
 }
@@ -146,7 +150,7 @@ func TestSupervisorStartAndStop(t *testing.T) {
 		},
 	})
 
-	runtime, err := supervisor.Start(context.Background(), machine)
+	runtime, err := supervisor.Start(context.Background(), machine, discardRuntimeCheckpoint)
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
@@ -197,7 +201,7 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	default:
 	}
 
-	secondRuntime, err := supervisor.Start(context.Background(), machine)
+	secondRuntime, err := supervisor.Start(context.Background(), machine, discardRuntimeCheckpoint)
 	if err != nil {
 		t.Fatalf("second Start() error = %v", err)
 	}
@@ -207,7 +211,7 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if launched != 1 {
 		t.Errorf("second Start() launched another process; count = %d", launched)
 	}
-	if err := supervisor.Stop(context.Background(), machine); err != nil {
+	if err := supervisor.Stop(context.Background(), machine, discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("Stop() error = %v", err)
 	}
 	if process.stopCalls != 1 || cleaned != 1 || allocated != 1 || tapCreated != 1 ||
@@ -225,7 +229,7 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	default:
 		t.Error("RuntimeDone() remained open after stop")
 	}
-	if err := supervisor.Stop(context.Background(), machine); err != nil {
+	if err := supervisor.Stop(context.Background(), machine, discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("second Stop() error = %v", err)
 	}
 	if process.stopCalls != 1 || cleaned != 1 || forwardingRemoved != 1 || tapDeleted != 1 || released != 1 {
@@ -243,7 +247,7 @@ func TestSupervisorDetectsUnexpectedProcessExit(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return &fakeBootClient{}, nil },
 	})
 
-	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 	close(process.done)
@@ -315,7 +319,7 @@ func TestSupervisorStartRollsBackBootFailure(t *testing.T) {
 		},
 	})
 
-	_, err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want boot error", err)
 	}
@@ -363,7 +367,7 @@ func TestSupervisorStartRollsBackTAPCreationFailure(t *testing.T) {
 		},
 	})
 
-	_, err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want TAP setup error", err)
 	}
@@ -409,7 +413,7 @@ func TestSupervisorStartRollsBackForwardingFailure(t *testing.T) {
 		},
 	})
 
-	_, err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want forwarding setup error", err)
 	}
@@ -454,17 +458,17 @@ func TestSupervisorDoesNotDeleteTAPUntilForwardingIsRemoved(t *testing.T) {
 			},
 		},
 	})
-	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
-	if err := supervisor.Stop(context.Background(), testMachine()); !errors.Is(err, removeErr) {
+	if err := supervisor.Stop(context.Background(), testMachine(), discardRuntimeCheckpoint); !errors.Is(err, removeErr) {
 		t.Fatalf("first Stop() error = %v, want forwarding removal error", err)
 	}
 	if deleteCalls != 0 || releaseCalls != 0 {
 		t.Fatalf("delete/release calls = %d/%d while rules remain, want 0/0", deleteCalls, releaseCalls)
 	}
-	if err := supervisor.Stop(context.Background(), testMachine()); err != nil {
+	if err := supervisor.Stop(context.Background(), testMachine(), discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("second Stop() error = %v", err)
 	}
 	if removeCalls != 2 || deleteCalls != 1 || releaseCalls != 1 {
@@ -503,17 +507,17 @@ func TestSupervisorDoesNotReleaseAddressUntilTAPIsDeleted(t *testing.T) {
 			removeForwarding: func(context.Context, string, network.Allocation) error { return nil },
 		},
 	})
-	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
-	if err := supervisor.Stop(context.Background(), testMachine()); !errors.Is(err, deleteErr) {
+	if err := supervisor.Stop(context.Background(), testMachine(), discardRuntimeCheckpoint); !errors.Is(err, deleteErr) {
 		t.Fatalf("first Stop() error = %v, want TAP deletion error", err)
 	}
 	if releaseCalls != 0 {
 		t.Fatalf("release calls = %d while TAP still exists, want 0", releaseCalls)
 	}
-	if err := supervisor.Stop(context.Background(), testMachine()); err != nil {
+	if err := supervisor.Stop(context.Background(), testMachine(), discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("second Stop() error = %v", err)
 	}
 	if deleteCalls != 2 || releaseCalls != 1 {
@@ -540,11 +544,11 @@ func TestSupervisorRetainsFailedRollbackForStopRetry(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return &fakeBootClient{bootErr: bootErr}, nil },
 	})
 
-	_, err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint)
 	if !errors.Is(err, bootErr) || !errors.Is(err, cleanupErr) {
 		t.Fatalf("Start() error = %v, want boot and cleanup errors", err)
 	}
-	if err := supervisor.Stop(context.Background(), testMachine()); err != nil {
+	if err := supervisor.Stop(context.Background(), testMachine(), discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("Stop() retry error = %v", err)
 	}
 	if cleanupCalls != 2 {
@@ -566,7 +570,7 @@ func TestSupervisorStartDoesNotCleanupFailedPreparation(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return nil, nil },
 	})
 
-	if _, err := supervisor.Start(context.Background(), testMachine()); !errors.Is(err, wantErr) {
+	if _, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint); !errors.Is(err, wantErr) {
 		t.Fatalf("Start() error = %v, want preparation error", err)
 	}
 	if cleaned != 0 {
@@ -583,7 +587,7 @@ func TestSupervisorClassifiesUnknownProfile(t *testing.T) {
 	if !errors.Is(validateErr, microvm.ErrUnknownProfile) {
 		t.Fatalf("Validate() error = %v, want microvm.ErrUnknownProfile", validateErr)
 	}
-	_, err := supervisor.Start(context.Background(), machine)
+	_, err := supervisor.Start(context.Background(), machine, discardRuntimeCheckpoint)
 	if !errors.Is(err, microvm.ErrUnknownProfile) {
 		t.Fatalf("Start() error = %v, want microvm.ErrUnknownProfile", err)
 	}
@@ -604,7 +608,7 @@ func TestSupervisorStartRejectsProcessThatExitsDuringBoot(t *testing.T) {
 		newClient: func(string) (bootClient, error) { return client, nil },
 	})
 
-	_, err := supervisor.Start(context.Background(), testMachine())
+	_, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint)
 	if !errors.Is(err, ErrProcessExitedDuringStart) {
 		t.Fatalf("Start() error = %v, want ErrProcessExitedDuringStart", err)
 	}
@@ -635,7 +639,7 @@ func TestSupervisorConcurrentStartIsIdempotent(t *testing.T) {
 	errorsByCaller := make(chan error, callers)
 	for range callers {
 		go func() {
-			_, err := supervisor.Start(context.Background(), testMachine())
+			_, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint)
 			errorsByCaller <- err
 		}()
 	}
@@ -664,11 +668,11 @@ func TestSupervisorStopDoesNotCleanupLiveProcess(t *testing.T) {
 		launch:    func(context.Context, firecracker.JailLayout) (managedProcess, error) { return process, nil },
 		newClient: func(string) (bootClient, error) { return &fakeBootClient{}, nil },
 	})
-	if _, err := supervisor.Start(context.Background(), testMachine()); err != nil {
+	if _, err := supervisor.Start(context.Background(), testMachine(), discardRuntimeCheckpoint); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
-	if err := supervisor.Stop(context.Background(), testMachine()); !errors.Is(err, wantErr) {
+	if err := supervisor.Stop(context.Background(), testMachine(), discardRuntimeCheckpoint); !errors.Is(err, wantErr) {
 		t.Fatalf("Stop() error = %v, want stop error", err)
 	}
 	if cleaned != 0 {

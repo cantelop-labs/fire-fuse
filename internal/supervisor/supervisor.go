@@ -158,7 +158,11 @@ func (s *Supervisor) Validate(spec microvm.CreateSpec) error {
 }
 
 // Start prepares, launches, configures, and registers one Firecracker microVM.
-func (s *Supervisor) Start(ctx context.Context, machine microvm.Machine) (microvm.RuntimeInfo, error) {
+func (s *Supervisor) Start(
+	ctx context.Context,
+	machine microvm.Machine,
+	_ microvm.RuntimeCheckpoint,
+) (microvm.RuntimeInfo, error) {
 	slot := s.slotFor(machine.ID)
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -282,7 +286,11 @@ func classifyProfileError(err error) error {
 }
 
 // Stop terminates a tracked process and releases its network and jail resources.
-func (s *Supervisor) Stop(ctx context.Context, machine microvm.Machine) error {
+func (s *Supervisor) Stop(
+	ctx context.Context,
+	machine microvm.Machine,
+	_ microvm.RuntimeCheckpoint,
+) error {
 	slot := s.slotFor(machine.ID)
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
