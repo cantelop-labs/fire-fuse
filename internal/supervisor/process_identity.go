@@ -16,10 +16,68 @@ var ErrInvalidProcStat = errors.New("invalid Linux process stat record")
 
 type readFileFunc func(string) ([]byte, error)
 
+type processIdentityStatus string
+
+const (
+	processIdentityMatch         processIdentityStatus = "match"
+	processIdentityMissing       processIdentityStatus = "missing"
+	processIdentityDifferentBoot processIdentityStatus = "different_boot"
+	processIdentityReusedPID     processIdentityStatus = "reused_pid"
+)
+
 // readLinuxProcessIdentity combines the current boot ID with a process start
 // time. Together they disambiguate a PID reused after process exit or reboot.
 func readLinuxProcessIdentity(pid int) (microvm.ProcessIdentity, error) {
 	return readProcessIdentity(pid, os.ReadFile)
+}
+
+// verifyLinuxProcessIdentity compares persisted identity with the current
+// Linux process table without signaling the numeric PID.
+func verifyLinuxProcessIdentity(expected microvm.ProcessIdentity) (processIdentityStatus, error) {
+	return verifyProcessIdentity(expected, os.ReadFile)
+}
+
+func verifyProcessIdentity(
+	expected microvm.ProcessIdentity,
+	readFile readFileFunc,
+) (processIdentityStatus, error) {
+	if expected == (microvm.ProcessIdentity{}) {
+		return "", fmt.Errorf("verify process identity: %w: identity is empty", microvm.ErrInvalidRuntimeOwnership)
+	}
+	if err := expected.Validate(); err != nil {
+		return "", fmt.Errorf("verify process identity: %w", err)
+	}
+
+	bootIDBytes, err := readFile(linuxBootIDPath)
+	if err != nil {
+		return "", fmt.Errorf("read Linux boot ID: %w", err)
+	}
+	currentBootID := strings.TrimSpace(string(bootIDBytes))
+	currentBoot := expected
+	currentBoot.BootID = currentBootID
+	if err := currentBoot.Validate(); err != nil {
+		return "", fmt.Errorf("validate current Linux boot ID: %w", err)
+	}
+	if currentBootID != expected.BootID {
+		return processIdentityDifferentBoot, nil
+	}
+
+	statPath := fmt.Sprintf("/proc/%d/stat", expected.PID)
+	statBytes, err := readFile(statPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return processIdentityMissing, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read Linux process stat: %w", err)
+	}
+	startTime, err := parseProcessStartTime(expected.PID, string(statBytes))
+	if err != nil {
+		return "", err
+	}
+	if startTime != expected.StartTimeTicks {
+		return processIdentityReusedPID, nil
+	}
+	return processIdentityMatch, nil
 }
 
 func readProcessIdentity(pid int, readFile readFileFunc) (microvm.ProcessIdentity, error) {
