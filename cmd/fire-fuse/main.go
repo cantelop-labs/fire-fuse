@@ -24,7 +24,7 @@ func main() {
 	configPath := flag.String("config", "config.json", "path to host configuration")
 	flag.Parse()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		logger.Error("could not load configuration", "path", *configPath, "error", err)
@@ -73,9 +73,9 @@ func main() {
 	}
 	server := &http.Server{
 		Addr: *listenAddress,
-		Handler: httpapi.NewHandlerWithReadiness(lifecycle, func() error {
+		Handler: httpapi.NewHandlerWithReadinessAndLogger(lifecycle, func() error {
 			return preflight.Check(cfg)
-		}),
+		}, logger),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

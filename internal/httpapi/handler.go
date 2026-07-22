@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/stepandel/fire-fuse/internal/microvm"
@@ -42,6 +43,16 @@ func NewHandler(lifecycle Lifecycle) http.Handler {
 
 // NewHandlerWithReadiness builds the HTTP API with a dependency check.
 func NewHandlerWithReadiness(lifecycle Lifecycle, ready ReadinessCheck) http.Handler {
+	return NewHandlerWithReadinessAndLogger(lifecycle, ready, nil)
+}
+
+// NewHandlerWithReadinessAndLogger builds the HTTP API with dependency checks
+// and, when logger is non-nil, one structured completion event per request.
+func NewHandlerWithReadinessAndLogger(
+	lifecycle Lifecycle,
+	ready ReadinessCheck,
+	logger *slog.Logger,
+) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health)
 	mux.HandleFunc("GET /readyz", readiness(ready))
@@ -50,7 +61,11 @@ func NewHandlerWithReadiness(lifecycle Lifecycle, ready ReadinessCheck) http.Han
 	mux.HandleFunc("GET /v1/vms/{id}", getMachine(lifecycle))
 	mux.HandleFunc("DELETE /v1/vms/{id}", terminateMachine(lifecycle))
 
-	return withRequestID(mux)
+	handler := http.Handler(mux)
+	if logger != nil {
+		handler = withRequestLogging(logger, handler)
+	}
+	return withRequestID(handler)
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {
