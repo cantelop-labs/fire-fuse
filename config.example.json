@@ -10,6 +10,12 @@
     "iptables_bin": "/usr/sbin/iptables",
     "address_pool": "172.16.0.0/16"
   },
+  "limits": {
+    "max_vms": 32,
+    "max_total_vcpus": 32,
+    "max_total_memory_mib": 32768,
+    "max_concurrent_starts": 2
+  },
   "profiles": {
     "ubuntu-24": {
       "kernel_image": "/var/lib/fire-fuse/images/vmlinux-6.1",

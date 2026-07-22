@@ -22,6 +22,12 @@ func TestLoad(t *testing.T) {
     "iptables_bin": "/usr/sbin/iptables",
     "address_pool": "172.16.0.0/16"
   },
+  "limits": {
+    "max_vms": 32,
+    "max_total_vcpus": 32,
+    "max_total_memory_mib": 32768,
+    "max_concurrent_starts": 2
+  },
   "profiles": {
     "ubuntu-24": {
       "kernel_image": "/var/lib/fire-fuse/images/vmlinux",
@@ -48,6 +54,9 @@ func TestLoad(t *testing.T) {
 		cfg.Network.IPTablesBin != "/usr/sbin/iptables" ||
 		cfg.Network.AddressPool != "172.16.0.0/16" {
 		t.Errorf("Network = %#v", cfg.Network)
+	}
+	if cfg.Limits.MaxVMs != 32 || cfg.Limits.MaxConcurrentStarts != 2 {
+		t.Errorf("Limits = %#v", cfg.Limits)
 	}
 	profile, err := cfg.GetProfile("ubuntu-24")
 	if err != nil {
@@ -95,6 +104,15 @@ func TestValidate(t *testing.T) {
 		{name: "small address pool", change: func(c *Config) { c.Network.AddressPool = "172.16.0.0/31" }},
 		{name: "public address pool", change: func(c *Config) { c.Network.AddressPool = "203.0.113.0/24" }},
 		{name: "IPv6 address pool", change: func(c *Config) { c.Network.AddressPool = "fd00::/64" }},
+		{name: "missing VM limit", change: func(c *Config) { c.Limits.MaxVMs = 0 }},
+		{name: "missing vCPU limit", change: func(c *Config) { c.Limits.MaxTotalVCPUs = 0 }},
+		{name: "missing memory limit", change: func(c *Config) { c.Limits.MaxTotalMemoryMiB = 0 }},
+		{name: "missing concurrent start limit", change: func(c *Config) { c.Limits.MaxConcurrentStarts = 0 }},
+		{name: "concurrent starts exceed VMs", change: func(c *Config) { c.Limits.MaxConcurrentStarts = c.Limits.MaxVMs + 1 }},
+		{name: "VMs exceed network capacity", change: func(c *Config) {
+			c.Network.AddressPool = "172.16.0.0/30"
+			c.Limits.MaxVMs = 2
+		}},
 		{name: "no profiles", change: func(c *Config) { c.Profiles = nil }},
 		{name: "unsafe profile name", change: func(c *Config) {
 			c.Profiles = map[string]Profile{"../ubuntu": validProfile()}
@@ -153,6 +171,12 @@ func validConfig() Config {
 			IPBin:       "/usr/sbin/ip",
 			IPTablesBin: "/usr/sbin/iptables",
 			AddressPool: "172.16.0.0/16",
+		},
+		Limits: LimitsConfig{
+			MaxVMs:              32,
+			MaxTotalVCPUs:       32,
+			MaxTotalMemoryMiB:   32768,
+			MaxConcurrentStarts: 2,
 		},
 		Profiles: map[string]Profile{
 			"ubuntu-24": validProfile(),

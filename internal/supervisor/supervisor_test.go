@@ -868,10 +868,17 @@ func testConfig() config.Config {
 		JailerUID:      1000,
 		JailerGID:      1001,
 		RuntimeDir:     "/runtime",
+		StateDB:        "/runtime/state.db",
 		Network: config.NetworkConfig{
 			IPBin:       "/usr/sbin/ip",
 			IPTablesBin: "/usr/sbin/iptables",
 			AddressPool: "172.16.0.0/16",
+		},
+		Limits: config.LimitsConfig{
+			MaxVMs:              32,
+			MaxTotalVCPUs:       32,
+			MaxTotalMemoryMiB:   32768,
+			MaxConcurrentStarts: 2,
 		},
 		Profiles: map[string]config.Profile{
 			"ubuntu-24": {

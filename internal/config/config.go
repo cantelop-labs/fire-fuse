@@ -35,6 +35,7 @@ type Config struct {
 	RuntimeDir     string             `json:"runtime_dir"`
 	StateDB        string             `json:"state_db"`
 	Network        NetworkConfig      `json:"network"`
+	Limits         LimitsConfig       `json:"limits"`
 	Profiles       map[string]Profile `json:"profiles"`
 }
 
@@ -43,6 +44,14 @@ type NetworkConfig struct {
 	IPBin       string `json:"ip_bin"`
 	IPTablesBin string `json:"iptables_bin"`
 	AddressPool string `json:"address_pool"`
+}
+
+// LimitsConfig defines host-wide lifecycle admission ceilings.
+type LimitsConfig struct {
+	MaxVMs              int `json:"max_vms"`
+	MaxTotalVCPUs       int `json:"max_total_vcpus"`
+	MaxTotalMemoryMiB   int `json:"max_total_memory_mib"`
+	MaxConcurrentStarts int `json:"max_concurrent_starts"`
 }
 
 // Profile selects the immutable boot artifacts for one class of microVM.
@@ -109,6 +118,9 @@ func (c Config) Validate() error {
 	if err := validateAddressPool(c.Network.AddressPool); err != nil {
 		return err
 	}
+	if err := validateLimits(c.Limits, c.Network.AddressPool); err != nil {
+		return err
+	}
 	if len(c.Profiles) == 0 {
 		return fmt.Errorf("%w: at least one profile is required", ErrInvalid)
 	}
@@ -133,6 +145,42 @@ func (c Config) Validate() error {
 		}
 	}
 
+	return nil
+}
+
+func validateLimits(limits LimitsConfig, addressPool string) error {
+	fields := []struct {
+		name  string
+		value int
+	}{
+		{name: "limits.max_vms", value: limits.MaxVMs},
+		{name: "limits.max_total_vcpus", value: limits.MaxTotalVCPUs},
+		{name: "limits.max_total_memory_mib", value: limits.MaxTotalMemoryMiB},
+		{name: "limits.max_concurrent_starts", value: limits.MaxConcurrentStarts},
+	}
+	for _, field := range fields {
+		if field.value < 1 {
+			return fmt.Errorf("%w: %s must be positive", ErrInvalid, field.name)
+		}
+	}
+	if limits.MaxConcurrentStarts > limits.MaxVMs {
+		return fmt.Errorf(
+			"%w: limits.max_concurrent_starts cannot exceed limits.max_vms",
+			ErrInvalid,
+		)
+	}
+	pool, err := netip.ParsePrefix(addressPool)
+	if err != nil {
+		return fmt.Errorf("%w: cannot calculate network capacity for limits", ErrInvalid)
+	}
+	addressCapacity := uint64(1) << (30 - pool.Bits())
+	if uint64(limits.MaxVMs) > addressCapacity {
+		return fmt.Errorf(
+			"%w: limits.max_vms exceeds network.address_pool capacity of %d",
+			ErrInvalid,
+			addressCapacity,
+		)
+	}
 	return nil
 }
 
