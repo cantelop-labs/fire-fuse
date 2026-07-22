@@ -9,7 +9,10 @@ import (
 	"syscall"
 )
 
-var ErrUntrustedDirectory = errors.New("untrusted host directory")
+var (
+	ErrUntrustedDirectory = errors.New("untrusted host directory")
+	ErrUntrustedFile      = errors.New("untrusted host file")
+)
 
 type directoryInfo struct {
 	isDirectory bool
@@ -26,6 +29,65 @@ type directoryInspector func(string) (directoryInfo, error)
 // group or other users.
 func CheckTrustedDirectory(field, path string) error {
 	return checkTrustedDirectory(field, path, 0, filepath.EvalSymlinks, inspectDirectory)
+}
+
+// CheckTrustedFile resolves a configured file, requires both its configured
+// and resolved parent hierarchies to be trusted, and then requires the resolved
+// file to be root-owned, regular, and not writable by group or other users.
+func CheckTrustedFile(field, path string) error {
+	return checkTrustedFile(field, path, 0, filepath.EvalSymlinks, inspectDirectory)
+}
+
+func checkTrustedFile(
+	field string,
+	path string,
+	trustedUID uint32,
+	resolve pathResolver,
+	inspect directoryInspector,
+) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("%w: %s must be a clean absolute path", ErrUntrustedFile, field)
+	}
+	if err := checkDirectoryHierarchy(field, filepath.Dir(path), trustedUID, true, inspect); err != nil {
+		return fmt.Errorf("%w: %w", ErrUntrustedFile, err)
+	}
+	resolved, err := resolve(path)
+	if err != nil {
+		return fmt.Errorf("%w: resolve %s %s: %w", ErrUntrustedFile, field, path, err)
+	}
+	if !filepath.IsAbs(resolved) || filepath.Clean(resolved) != resolved {
+		return fmt.Errorf("%w: resolved %s path is not clean and absolute", ErrUntrustedFile, field)
+	}
+	if err := checkDirectoryHierarchy(field, filepath.Dir(resolved), trustedUID, false, inspect); err != nil {
+		return fmt.Errorf("%w: %w", ErrUntrustedFile, err)
+	}
+	info, err := inspect(resolved)
+	if err != nil {
+		return fmt.Errorf("%w: inspect resolved %s file %s: %w", ErrUntrustedFile, field, resolved, err)
+	}
+	if !info.mode.IsRegular() {
+		return fmt.Errorf("%w: resolved %s file %s is not regular", ErrUntrustedFile, field, resolved)
+	}
+	if info.uid != trustedUID {
+		return fmt.Errorf(
+			"%w: resolved %s file %s is owned by UID %d, want %d",
+			ErrUntrustedFile,
+			field,
+			resolved,
+			info.uid,
+			trustedUID,
+		)
+	}
+	if info.mode.Perm()&0o022 != 0 {
+		return fmt.Errorf(
+			"%w: resolved %s file %s is group or world writable with mode %04o",
+			ErrUntrustedFile,
+			field,
+			resolved,
+			info.mode.Perm(),
+		)
+	}
+	return nil
 }
 
 func checkTrustedDirectory(

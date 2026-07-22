@@ -22,10 +22,18 @@ var ErrHostUnavailable = errors.New("firecracker host is unavailable")
 
 type chownFunc func(string, int, int) error
 type trustedDirectoryChecker func(string, string) error
+type trustedFileChecker func(string, string) error
 
 // Check verifies host resources without starting a microVM.
 func Check(cfg config.Config) error {
-	return check(cfg, kvmDevicePath, ipv4ForwardingPath, os.Chown, hostpath.CheckTrustedDirectory)
+	return check(
+		cfg,
+		kvmDevicePath,
+		ipv4ForwardingPath,
+		os.Chown,
+		hostpath.CheckTrustedDirectory,
+		hostpath.CheckTrustedFile,
+	)
 }
 
 func check(
@@ -33,14 +41,15 @@ func check(
 	kvmPath, forwardingPath string,
 	chown chownFunc,
 	checkTrustedDirectory trustedDirectoryChecker,
+	checkTrustedFile trustedFileChecker,
 ) error {
 	var checks []error
 	checks = append(checks, checkKVM(kvmPath))
 	checks = append(checks, checkIPv4Forwarding(forwardingPath))
-	checks = append(checks, checkExecutable("firecracker_bin", cfg.FirecrackerBin))
-	checks = append(checks, checkExecutable("jailer_bin", cfg.JailerBin))
-	checks = append(checks, checkExecutable("network.ip_bin", cfg.Network.IPBin))
-	checks = append(checks, checkExecutable("network.iptables_bin", cfg.Network.IPTablesBin))
+	checks = append(checks, checkExecutable("firecracker_bin", cfg.FirecrackerBin, checkTrustedFile))
+	checks = append(checks, checkExecutable("jailer_bin", cfg.JailerBin, checkTrustedFile))
+	checks = append(checks, checkExecutable("network.ip_bin", cfg.Network.IPBin, checkTrustedFile))
+	checks = append(checks, checkExecutable("network.iptables_bin", cfg.Network.IPTablesBin, checkTrustedFile))
 	checks = append(checks, checkRuntimeDirectory(
 		cfg.RuntimeDir,
 		cfg.JailerUID,
@@ -98,7 +107,10 @@ func checkKVM(path string) error {
 	return nil
 }
 
-func checkExecutable(field, path string) error {
+func checkExecutable(field, path string, checkTrustedFile trustedFileChecker) error {
+	if err := checkTrustedFile(field, path); err != nil {
+		return err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("inspect %s %s: %w", field, path, err)

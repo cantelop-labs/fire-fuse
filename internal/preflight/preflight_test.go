@@ -15,12 +15,16 @@ func TestCheck(t *testing.T) {
 	var ownership struct{ uid, gid int }
 
 	var trustedFields []string
+	var trustedFiles []string
 	if err := check(cfg, "/dev/null", forwardingFixture(t, "1\n"), func(_ string, uid, gid int) error {
 		ownership.uid = uid
 		ownership.gid = gid
 		return nil
 	}, func(field, _ string) error {
 		trustedFields = append(trustedFields, field)
+		return nil
+	}, func(field, _ string) error {
+		trustedFiles = append(trustedFiles, field)
 		return nil
 	}); err != nil {
 		t.Fatalf("check() error = %v", err)
@@ -30,6 +34,9 @@ func TestCheck(t *testing.T) {
 	}
 	if got := strings.Join(trustedFields, ","); got != "runtime_dir,state_db parent" {
 		t.Errorf("trusted directory checks = %q, want runtime and state parent", got)
+	}
+	if got := strings.Join(trustedFiles, ","); got != "firecracker_bin,jailer_bin,network.ip_bin,network.iptables_bin" {
+		t.Errorf("trusted file checks = %q, want configured executables", got)
 	}
 	entries, err := os.ReadDir(cfg.RuntimeDir)
 	if err != nil {
@@ -127,7 +134,14 @@ func TestCheckReportsHostProblems(t *testing.T) {
 			if forwardingValue == "" {
 				forwardingValue = "1\n"
 			}
-			err := check(cfg, kvmPath, forwardingFixture(t, forwardingValue), chown, trustAllDirectories)
+			err := check(
+				cfg,
+				kvmPath,
+				forwardingFixture(t, forwardingValue),
+				chown,
+				trustAllDirectories,
+				trustAllFiles,
+			)
 			if !errors.Is(err, ErrHostUnavailable) {
 				t.Fatalf("check() error = %v, want ErrHostUnavailable", err)
 			}
@@ -151,6 +165,7 @@ func TestCheckAggregatesProblems(t *testing.T) {
 		forwardingFixture(t, "1\n"),
 		func(string, int, int) error { return nil },
 		trustAllDirectories,
+		trustAllFiles,
 	)
 	if err == nil ||
 		!strings.Contains(err.Error(), "missing-firecracker") ||
@@ -181,6 +196,7 @@ func TestRuntimeTrustFailureSkipsOwnershipProbe(t *testing.T) {
 			return nil
 		},
 		checkTrust,
+		trustAllFiles,
 	)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("check() error = %v, want runtime trust failure", err)
@@ -245,5 +261,9 @@ func hostFixture(t *testing.T) config.Config {
 }
 
 func trustAllDirectories(string, string) error {
+	return nil
+}
+
+func trustAllFiles(string, string) error {
 	return nil
 }

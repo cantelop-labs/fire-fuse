@@ -160,3 +160,119 @@ func TestCheckTrustedDirectoryReportsResolutionFailure(t *testing.T) {
 		t.Fatalf("checkTrustedDirectory() error = %v, want resolution failure", err)
 	}
 }
+
+func TestCheckTrustedFile(t *testing.T) {
+	safe := map[string]directoryInfo{
+		"/":                     {isDirectory: true, mode: 0o755, uid: 0},
+		"/usr":                  {isDirectory: true, mode: 0o755, uid: 0},
+		"/usr/local":            {isDirectory: true, mode: 0o755, uid: 0},
+		"/usr/local/bin":        {isDirectory: true, mode: 0o755, uid: 0},
+		"/usr/local/bin/jailer": {mode: 0o755, uid: 0},
+	}
+	tests := []struct {
+		name       string
+		change     func(map[string]directoryInfo)
+		wantDetail string
+	}{
+		{name: "trusted file"},
+		{
+			name: "wrong owner",
+			change: func(entries map[string]directoryInfo) {
+				entry := entries["/usr/local/bin/jailer"]
+				entry.uid = 1000
+				entries["/usr/local/bin/jailer"] = entry
+			},
+			wantDetail: "owned by UID 1000",
+		},
+		{
+			name: "writable file",
+			change: func(entries map[string]directoryInfo) {
+				entry := entries["/usr/local/bin/jailer"]
+				entry.mode = 0o775
+				entries["/usr/local/bin/jailer"] = entry
+			},
+			wantDetail: "group or world writable",
+		},
+		{
+			name: "non-regular file",
+			change: func(entries map[string]directoryInfo) {
+				entry := entries["/usr/local/bin/jailer"]
+				entry.mode = os.ModeNamedPipe | 0o700
+				entries["/usr/local/bin/jailer"] = entry
+			},
+			wantDetail: "is not regular",
+		},
+		{
+			name: "writable parent",
+			change: func(entries map[string]directoryInfo) {
+				entry := entries["/usr/local/bin"]
+				entry.mode = 0o777
+				entries["/usr/local/bin"] = entry
+			},
+			wantDetail: "group or world writable",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			entries := make(map[string]directoryInfo, len(safe))
+			for path, info := range safe {
+				entries[path] = info
+			}
+			if test.change != nil {
+				test.change(entries)
+			}
+			inspect := func(path string) (directoryInfo, error) { return entries[path], nil }
+
+			err := checkTrustedFile(
+				"jailer_bin",
+				"/usr/local/bin/jailer",
+				0,
+				func(path string) (string, error) { return path, nil },
+				inspect,
+			)
+			if test.wantDetail == "" {
+				if err != nil {
+					t.Fatalf("checkTrustedFile() error = %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrUntrustedFile) || !strings.Contains(err.Error(), test.wantDetail) {
+				t.Fatalf("checkTrustedFile() error = %v, want %q", err, test.wantDetail)
+			}
+		})
+	}
+}
+
+func TestCheckTrustedFileValidatesConfiguredAndResolvedParents(t *testing.T) {
+	entries := map[string]directoryInfo{
+		"/":                        {isDirectory: true, mode: 0o755, uid: 0},
+		"/links":                   {isDirectory: true, mode: 0o755, uid: 0},
+		"/trusted":                 {isDirectory: true, mode: 0o755, uid: 0},
+		"/trusted/bin":             {isDirectory: true, mode: 0o755, uid: 0},
+		"/trusted/bin/firecracker": {mode: 0o755, uid: 0},
+	}
+	var inspected []string
+	inspect := func(path string) (directoryInfo, error) {
+		inspected = append(inspected, path)
+		return entries[path], nil
+	}
+
+	if err := checkTrustedFile(
+		"firecracker_bin",
+		"/links/firecracker",
+		0,
+		func(string) (string, error) { return "/trusted/bin/firecracker", nil },
+		inspect,
+	); err != nil {
+		t.Fatalf("checkTrustedFile() error = %v", err)
+	}
+	wantInspected := []string{
+		"/links", "/",
+		"/trusted/bin", "/trusted", "/",
+		"/trusted/bin/firecracker",
+	}
+	if strings.Join(inspected, ",") != strings.Join(wantInspected, ",") {
+		t.Errorf("inspected paths = %v, want %v", inspected, wantInspected)
+	}
+}
