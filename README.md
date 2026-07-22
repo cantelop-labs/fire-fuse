@@ -48,6 +48,9 @@ terminates it, and checks that no owned host resources remain.
 The restart test boots the same VM shape in a helper process that exits without
 running cleanup, then verifies that a fresh supervisor safely terminates the
 recorded PID and releases every persisted resource through startup recovery.
+A process-crash test kills Firecracker through a Linux pidfd, verifies that the
+background watcher durably records `failed/runtime_exited`, and then checks that
+terminating the failed record releases all remaining ownership.
 
 The server listens on `127.0.0.1:8080` by default. Its first endpoint reports
 whether the HTTP process is alive:
