@@ -12,6 +12,9 @@ import (
 
 func TestCheck(t *testing.T) {
 	cfg := hostFixture(t)
+	// Insert a profile that sorts before the fixture's existing "test" profile
+	// so the observed trust checks prove map iteration is normalized.
+	cfg.Profiles["alpha"] = cfg.Profiles["test"]
 	var ownership struct{ uid, gid int }
 
 	var trustedFields []string
@@ -35,8 +38,18 @@ func TestCheck(t *testing.T) {
 	if got := strings.Join(trustedFields, ","); got != "runtime_dir,state_db parent" {
 		t.Errorf("trusted directory checks = %q, want runtime and state parent", got)
 	}
-	if got := strings.Join(trustedFiles, ","); got != "firecracker_bin,jailer_bin,network.ip_bin,network.iptables_bin" {
-		t.Errorf("trusted file checks = %q, want configured executables", got)
+	wantTrustedFiles := strings.Join([]string{
+		"firecracker_bin",
+		"jailer_bin",
+		"network.ip_bin",
+		"network.iptables_bin",
+		"profiles.alpha.kernel_image",
+		"profiles.alpha.rootfs_image",
+		"profiles.test.kernel_image",
+		"profiles.test.rootfs_image",
+	}, ",")
+	if got := strings.Join(trustedFiles, ","); got != wantTrustedFiles {
+		t.Errorf("trusted file checks = %q, want %q", got, wantTrustedFiles)
 	}
 	entries, err := os.ReadDir(cfg.RuntimeDir)
 	if err != nil {

@@ -106,6 +106,8 @@ Important checks include:
 - Firecracker, jailer, `ip`, and `iptables` resolve to root-owned regular files
   that are not group- or world-writable; their configured and resolved parent
   hierarchies satisfy the same directory policy.
+- Every profile's kernel and rootfs image satisfies the same root-owned regular
+  file and trusted-parent policy before it is copied into a VM jail.
 - The configured and resolved `runtime_dir`, the `state_db` parent, and every
   ancestor back to `/` are owned by root and are not group- or world-writable.
   Root-controlled symlinks are allowed; preflight validates both the path that

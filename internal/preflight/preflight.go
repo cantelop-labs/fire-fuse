@@ -66,8 +66,16 @@ func check(
 	sort.Strings(profileNames)
 	for _, name := range profileNames {
 		profile := cfg.Profiles[name]
-		checks = append(checks, checkReadableImage("profiles."+name+".kernel_image", profile.KernelImage))
-		checks = append(checks, checkReadableImage("profiles."+name+".rootfs_image", profile.RootFSImage))
+		checks = append(checks, checkReadableImage(
+			"profiles."+name+".kernel_image",
+			profile.KernelImage,
+			checkTrustedFile,
+		))
+		checks = append(checks, checkReadableImage(
+			"profiles."+name+".rootfs_image",
+			profile.RootFSImage,
+			checkTrustedFile,
+		))
 	}
 
 	if err := errors.Join(checks...); err != nil {
@@ -124,7 +132,10 @@ func checkExecutable(field, path string, checkTrustedFile trustedFileChecker) er
 	return checkReadable(field, path)
 }
 
-func checkReadableImage(field, path string) error {
+func checkReadableImage(field, path string, checkTrustedFile trustedFileChecker) error {
+	if err := checkTrustedFile(field, path); err != nil {
+		return err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("inspect %s %s: %w", field, path, err)
