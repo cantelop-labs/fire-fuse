@@ -22,6 +22,27 @@ cp config.example.json config.json
 go run ./cmd/fire-fuse -config config.json
 ```
 
+## Real Firecracker integration tests
+
+The real-host harness is disabled during ordinary `go test ./...` runs because
+it requires Linux, `/dev/kvm`, root networking privileges, Firecracker and
+jailer binaries, and compatible kernel/rootfs fixtures. A dedicated integration
+run enables it explicitly; after that, missing prerequisites fail rather than
+skip:
+
+```sh
+sudo --preserve-env=PATH env \
+  FIRE_FUSE_INTEGRATION=1 \
+  FIRE_FUSE_INTEGRATION_CONFIG=/absolute/path/to/integration-config.json \
+  FIRE_FUSE_INTEGRATION_PROFILE=ubuntu-24 \
+  go test -v ./integration
+```
+
+The integration configuration uses the normal strict schema to select binaries,
+jailer identity, networking, and boot artifacts. The harness replaces its
+runtime and SQLite paths with a short isolated directory beneath `/tmp`, checks
+the complete host preflight contract, and removes the directory afterward.
+
 The server listens on `127.0.0.1:8080` by default. Its first endpoint reports
 whether the HTTP process is alive:
 
