@@ -9,7 +9,8 @@ contract is documented in [docs/api-lifecycle.md](docs/api-lifecycle.md), with
 machine-readable request and response schemas in
 [docs/openapi.yaml](docs/openapi.yaml). Manual host setup, startup, monitoring,
 shutdown, and recovery procedures are in
-[docs/operations.md](docs/operations.md).
+[docs/operations.md](docs/operations.md). A hardened service unit and install
+instructions are in [docs/systemd.md](docs/systemd.md).
 
 ## Initial scope
 

@@ -1,0 +1,69 @@
+[Unit]
+Description=fire-fuse Firecracker microVM orchestrator
+Documentation=file:/usr/local/share/doc/fire-fuse/operations.md
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/local/bin/fire-fuse -config /etc/fire-fuse/config.json -listen 127.0.0.1:8080
+Restart=on-failure
+RestartSec=5s
+
+# SIGTERM reaches only fire-fuse so it can checkpoint process and resource
+# cleanup. If it exceeds TimeoutStopSec, systemd kills every remaining process
+# in the unit, including a stuck jailer or Firecracker child.
+KillMode=mixed
+KillSignal=SIGTERM
+SendSIGKILL=yes
+FinalKillSignal=SIGKILL
+TimeoutStopSec=2min
+
+# systemd creates these root-owned directories before ExecStart. The operator
+# must install config.json and boot images before starting the service.
+ConfigurationDirectory=fire-fuse
+ConfigurationDirectoryMode=0750
+StateDirectory=fire-fuse
+StateDirectoryMode=0750
+UMask=0077
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fire-fuse
+
+# The jailer requires real root, mount namespaces, chroot/pivot_root, mknod,
+# ownership changes, and KVM/TUN access. Do not enable PrivateUsers,
+# PrivateDevices, RestrictNamespaces, ProtectControlGroups, or an unverified
+# CapabilityBoundingSet without testing real jailer startup and recovery.
+NoNewPrivileges=yes
+PrivateUsers=no
+PrivateDevices=no
+RestrictNamespaces=no
+ProtectControlGroups=no
+Delegate=yes
+
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+DeviceAllow=/dev/net/tun rw
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fire-fuse /sys/fs/cgroup
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+KeyringMode=private
+
+[Install]
+WantedBy=multi-user.target

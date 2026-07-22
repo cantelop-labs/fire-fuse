@@ -1,7 +1,7 @@
 # Operator runbook
 
-This runbook covers the current manual Linux deployment. The systemd package is
-documented separately when it is added. API semantics are defined in
+This runbook covers the current Linux deployment. The packaged service is
+described in [systemd.md](systemd.md), and API semantics are defined in
 [api-lifecycle.md](api-lifecycle.md).
 
 ## Security and privilege boundary
