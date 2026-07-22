@@ -136,9 +136,10 @@ networks in the configured address pool.
 The required `timeouts` object uses duration strings such as `"5s"` and
 declares bounds for the full startup operation, API socket readiness, graceful
 and forced process shutdown, cleanup/rollback work, and HTTP server shutdown.
-All durations must be positive. The startup and API socket bounds are enforced,
-and restart recovery uses the configured graceful and forced process shutdown
-windows. The remaining values will be wired into their operations in the
+All durations must be positive. The startup and API socket bounds are enforced;
+restart recovery uses the configured graceful and forced process shutdown
+windows; and context-aware firewall and TAP cleanup uses the configured cleanup
+deadline. The remaining values will be wired into their operations in the
 following implementation steps.
 
 The jailer identity must use a non-root UID and GID. Per-VM jail paths follow

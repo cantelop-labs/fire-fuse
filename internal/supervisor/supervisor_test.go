@@ -626,6 +626,45 @@ func TestSupervisorDoesNotReleaseAddressUntilTAPIsDeleted(t *testing.T) {
 	}
 }
 
+func TestSupervisorCleanupUsesConfiguredTimeout(t *testing.T) {
+	cfg := testConfig()
+	cfg.Timeouts.Cleanup = config.Duration(2 * time.Second)
+	wantErr := errors.New("stop after observing cleanup context")
+	supervisor := newSupervisor(cfg, dependencies{
+		network: &networkDependencies{
+			removeForwarding: func(ctx context.Context, _ string, _ network.Allocation) error {
+				deadline, exists := ctx.Deadline()
+				if !exists {
+					t.Error("cleanup context has no deadline")
+					return wantErr
+				}
+				remaining := time.Until(deadline)
+				if remaining < time.Second || remaining > 3*time.Second {
+					t.Errorf("cleanup deadline remaining = %s, want approximately 2s", remaining)
+				}
+				return wantErr
+			},
+		},
+	})
+	owned := &instance{
+		network: &instanceNetwork{
+			forwardingOwned: true,
+			tapName:         "ff0000000000000",
+			allocation:      testAllocation(),
+		},
+	}
+
+	err := supervisor.cleanupInstance(
+		context.Background(),
+		"vm-test",
+		owned,
+		discardRuntimeCheckpoint,
+	)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("cleanupInstance() error = %v, want observed cleanup error", err)
+	}
+}
+
 func TestSupervisorCleanupRetriesAfterCheckpointFailure(t *testing.T) {
 	checkpointErr := errors.New("state store unavailable")
 	var removeCalls, deleteCalls, releaseCalls, cleanupCalls int

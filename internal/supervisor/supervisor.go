@@ -790,7 +790,10 @@ func (s *Supervisor) cleanupInstance(
 	owned *instance,
 	checkpoint microvm.RuntimeCheckpoint,
 ) error {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackStopTimeout)
+	cleanupCtx, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx),
+		time.Duration(s.config.Timeouts.Cleanup),
+	)
 	defer cancel()
 
 	if owned.network != nil && s.deps.network != nil {
