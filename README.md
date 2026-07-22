@@ -7,7 +7,9 @@ terminating microVMs without introducing a cluster scheduler.
 The current endpoint, error, lifecycle-state, durability, restart, and shutdown
 contract is documented in [docs/api-lifecycle.md](docs/api-lifecycle.md), with
 machine-readable request and response schemas in
-[docs/openapi.yaml](docs/openapi.yaml).
+[docs/openapi.yaml](docs/openapi.yaml). Manual host setup, startup, monitoring,
+shutdown, and recovery procedures are in
+[docs/operations.md](docs/operations.md).
 
 ## Initial scope
 
