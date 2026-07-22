@@ -363,8 +363,8 @@ func (s *Supervisor) Recover(
 		if _, err := s.deps.terminateProcess(
 			ctx,
 			owned.processIdentity,
-			rollbackStopTimeout,
-			rollbackStopTimeout,
+			time.Duration(s.config.Timeouts.ShutdownGrace),
+			time.Duration(s.config.Timeouts.ShutdownForce),
 		); err != nil {
 			return fmt.Errorf("terminate recovered Firecracker process: %w", err)
 		}

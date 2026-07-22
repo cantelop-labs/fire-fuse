@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stepandel/fire-fuse/internal/config"
 	"github.com/stepandel/fire-fuse/internal/firecracker"
 	"github.com/stepandel/fire-fuse/internal/microvm"
 	"github.com/stepandel/fire-fuse/internal/network"
@@ -37,7 +38,10 @@ func TestSupervisorRecoversPersistedRuntimeOwnership(t *testing.T) {
 	}
 	var operations []string
 	var checkpoints []microvm.RuntimeOwnership
-	supervisor := newSupervisor(testConfig(), dependencies{
+	cfg := testConfig()
+	cfg.Timeouts.ShutdownGrace = config.Duration(3 * time.Second)
+	cfg.Timeouts.ShutdownForce = config.Duration(7 * time.Second)
+	supervisor := newSupervisor(cfg, dependencies{
 		newLayout: firecracker.NewJailLayout,
 		cleanup: func(firecracker.JailLayout) error {
 			operations = append(operations, "clean jail")
@@ -53,8 +57,8 @@ func TestSupervisorRecoversPersistedRuntimeOwnership(t *testing.T) {
 			if got != identity {
 				t.Errorf("terminated identity = %#v, want %#v", got, identity)
 			}
-			if graceTimeout != rollbackStopTimeout || forceTimeout != rollbackStopTimeout {
-				t.Errorf("termination timeouts = %s/%s, want %s", graceTimeout, forceTimeout, rollbackStopTimeout)
+			if graceTimeout != 3*time.Second || forceTimeout != 7*time.Second {
+				t.Errorf("termination timeouts = %s/%s, want 3s/7s", graceTimeout, forceTimeout)
 			}
 			return processTerminationResult{Status: processIdentityMatch}, nil
 		},
