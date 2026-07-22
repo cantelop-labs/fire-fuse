@@ -4,6 +4,9 @@
 microVMs. It will expose a narrow HTTP API for starting, inspecting, and
 terminating microVMs without introducing a cluster scheduler.
 
+The current endpoint, error, lifecycle-state, durability, restart, and shutdown
+contract is documented in [docs/api-lifecycle.md](docs/api-lifecycle.md).
+
 ## Initial scope
 
 The first implementation targets one Linux host with KVM and will own:
