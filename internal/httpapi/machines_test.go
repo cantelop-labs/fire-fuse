@@ -123,6 +123,7 @@ func TestCreateMachineMapsServiceErrors(t *testing.T) {
 	}{
 		{name: "invalid spec", err: microvm.ErrInvalidSpec, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
 		{name: "unknown profile", err: microvm.ErrUnknownProfile, wantStatus: http.StatusBadRequest, wantCode: "unknown_profile"},
+		{name: "admission limit", err: microvm.ErrAdmissionLimit, wantStatus: http.StatusTooManyRequests, wantCode: "admission_limit"},
 		{name: "runtime failure", err: microvm.ErrRuntimeUnavailable, wantStatus: http.StatusServiceUnavailable, wantCode: "runtime_unavailable"},
 		{name: "missing supervisor", err: microvm.ErrSupervisorUnavailable, wantStatus: http.StatusServiceUnavailable, wantCode: "runtime_unavailable"},
 		{name: "state store failure", err: microvm.ErrStateStore, wantStatus: http.StatusInternalServerError, wantCode: "internal_error"},

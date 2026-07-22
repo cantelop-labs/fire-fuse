@@ -30,6 +30,7 @@ type CreateSpec struct {
 type Service struct {
 	store      Store
 	supervisor Supervisor
+	admission  *admissionController
 	now        func() time.Time
 	newID      func() (string, error)
 }
@@ -42,6 +43,22 @@ func NewService(store Store) *Service {
 // NewServiceWithSupervisor builds a lifecycle service that can manage runtimes.
 func NewServiceWithSupervisor(store Store, supervisor Supervisor) *Service {
 	return newService(store, supervisor, time.Now, randomID)
+}
+
+// NewServiceWithSupervisorAndLimits builds a runtime service that enforces
+// host-wide admission limits.
+func NewServiceWithSupervisorAndLimits(
+	store Store,
+	supervisor Supervisor,
+	limits AdmissionLimits,
+) (*Service, error) {
+	admission, err := newAdmissionController(limits)
+	if err != nil {
+		return nil, err
+	}
+	service := newService(store, supervisor, time.Now, randomID)
+	service.admission = admission
+	return service, nil
 }
 
 func newService(store Store, supervisor Supervisor, now func() time.Time, newID func() (string, error)) *Service {
@@ -78,6 +95,12 @@ func (s *Service) Create(spec CreateSpec) (Machine, error) {
 		UpdatedAt: now,
 	}
 
+	if s.admission != nil {
+		if err := s.admission.create(s.store, machine); err != nil {
+			return Machine{}, err
+		}
+		return machine, nil
+	}
 	if err := s.store.Create(machine); err != nil {
 		return Machine{}, wrapStateStoreError("record microVM", err)
 	}
@@ -144,19 +167,29 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 	if s.supervisor == nil {
 		return Machine{}, ErrSupervisorUnavailable
 	}
+	if s.admission != nil {
+		release, acquireErr := s.admission.acquireStart(ctx)
+		if acquireErr != nil {
+			return s.failStart(id, acquireErr)
+		}
+		defer release()
+
+		machine, err = s.store.Get(id)
+		if err != nil {
+			return Machine{}, wrapStateStoreError("retrieve microVM after admission wait", err)
+		}
+		if machine.State == StateRunning {
+			return machine, nil
+		}
+		if machine.State != StateStarting {
+			return Machine{}, fmt.Errorf("%w: cannot start from %s", ErrInvalidTransition, machine.State)
+		}
+	}
 
 	checkpoint := s.runtimeCheckpoint(id)
 	runtime, err := s.supervisor.Start(ctx, machine, checkpoint)
 	if err != nil {
-		startErr := classifyRuntimeStartError(err)
-		failed, transitionErr := s.store.Fail(id, Failure{Reason: FailureRuntimeStart}, s.now().UTC())
-		if transitionErr != nil {
-			return Machine{}, errors.Join(
-				fmt.Errorf("start microVM runtime: %w", startErr),
-				wrapStateStoreError("mark microVM failed", transitionErr),
-			)
-		}
-		return failed, fmt.Errorf("start microVM runtime: %w", startErr)
+		return s.failStart(id, err)
 	}
 
 	running, err := s.store.Activate(id, runtime, s.now().UTC())
@@ -170,6 +203,18 @@ func (s *Service) Start(ctx context.Context, id string) (Machine, error) {
 		wrapStateStoreError("mark microVM running", err),
 		wrapCleanupError(cleanupErr),
 	)
+}
+
+func (s *Service) failStart(id string, cause error) (Machine, error) {
+	startErr := classifyRuntimeStartError(cause)
+	failed, transitionErr := s.store.Fail(id, Failure{Reason: FailureRuntimeStart}, s.now().UTC())
+	if transitionErr != nil {
+		return Machine{}, errors.Join(
+			fmt.Errorf("start microVM runtime: %w", startErr),
+			wrapStateStoreError("mark microVM failed", transitionErr),
+		)
+	}
+	return failed, fmt.Errorf("start microVM runtime: %w", startErr)
 }
 
 func (s *Service) runtimeCheckpoint(id string) RuntimeCheckpoint {

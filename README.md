@@ -94,9 +94,10 @@ Configuration decoding is strict, and all paths must be absolute. Profile names
 are the only boot-artifact selector exposed to API callers.
 
 The required `limits` object declares host-wide ceilings for active VMs, total
-vCPUs, total memory, and concurrent starts. Values are validated at startup;
-lifecycle enforcement is added in the next implementation step. The VM ceiling
-cannot exceed the number of /30 guest networks in the configured address pool.
+vCPUs, total memory, and concurrent starts. Values are validated at startup and
+enforced before a lifecycle record reserves capacity. Concurrent starts wait on
+a context-aware gate. The VM ceiling cannot exceed the number of /30 guest
+networks in the configured address pool.
 
 The jailer identity must use a non-root UID and GID. Per-VM jail paths follow
 `RUNTIME_DIR/FIRECRACKER_NAME/VM_ID/root`, with only that VM-specific directory

@@ -78,6 +78,10 @@ func createMachine(creator Creator) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "unknown_profile", "requested microVM profile does not exist")
 			return
 		}
+		if errors.Is(err, microvm.ErrAdmissionLimit) {
+			writeError(w, http.StatusTooManyRequests, "admission_limit", "host admission limits would be exceeded")
+			return
+		}
 		if errors.Is(err, microvm.ErrRuntimeUnavailable) || errors.Is(err, microvm.ErrSupervisorUnavailable) {
 			writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "microVM runtime could not be started")
 			return

@@ -60,7 +60,19 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	lifecycle := microvm.NewServiceWithSupervisor(store, runtimeSupervisor)
+	lifecycle, err := microvm.NewServiceWithSupervisorAndLimits(store, runtimeSupervisor, microvm.AdmissionLimits{
+		MaxVMs:              cfg.Limits.MaxVMs,
+		MaxTotalVCPUs:       cfg.Limits.MaxTotalVCPUs,
+		MaxTotalMemoryMiB:   cfg.Limits.MaxTotalMemoryMiB,
+		MaxConcurrentStarts: cfg.Limits.MaxConcurrentStarts,
+	})
+	if err != nil {
+		logger.Error("could not configure lifecycle admission", "error", err)
+		if closeErr := store.Close(); closeErr != nil {
+			logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", closeErr)
+		}
+		os.Exit(1)
+	}
 	server := &http.Server{
 		Addr: *listenAddress,
 		Handler: httpapi.NewHandlerWithReadiness(lifecycle, func() error {
