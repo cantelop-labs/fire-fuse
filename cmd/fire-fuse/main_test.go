@@ -92,8 +92,50 @@ func TestRecoverPersistedRuntimes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get(vm-clean) error = %v", err)
 	}
-	if clean.State != microvm.StateStarting {
-		t.Errorf("clean machine state = %q, want starting", clean.State)
+	if clean.State != microvm.StateFailed || clean.Failure.Reason != microvm.FailureRuntimeStart {
+		t.Errorf("clean machine = %#v, want failed startup", clean)
+	}
+}
+
+func TestRecoverInterruptedEmptyStartupIsIdempotent(t *testing.T) {
+	createdAt := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
+	failedAt := createdAt.Add(time.Minute)
+	store := microvm.NewMemoryStore()
+	machine := testRecoveryMachine("vm-interrupted", microvm.StateStarting, createdAt)
+	if err := store.Create(machine); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	recoverer := &fakeRuntimeRecoverer{}
+
+	if err := recoverPersistedRuntimes(
+		context.Background(),
+		store,
+		recoverer,
+		func() time.Time { return failedAt },
+	); err != nil {
+		t.Fatalf("first recoverPersistedRuntimes() error = %v", err)
+	}
+	if err := recoverPersistedRuntimes(
+		context.Background(),
+		store,
+		recoverer,
+		func() time.Time { return failedAt.Add(time.Minute) },
+	); err != nil {
+		t.Fatalf("second recoverPersistedRuntimes() error = %v", err)
+	}
+
+	stored, err := store.Get(machine.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if stored.State != microvm.StateFailed || stored.Failure.Reason != microvm.FailureRuntimeStart {
+		t.Errorf("recovered machine = %#v, want failed startup", stored)
+	}
+	if !stored.UpdatedAt.Equal(failedAt) {
+		t.Errorf("UpdatedAt = %s, want first recovery time %s", stored.UpdatedAt, failedAt)
+	}
+	if len(recoverer.machines) != 0 {
+		t.Errorf("runtime recovery calls = %d, want 0", len(recoverer.machines))
 	}
 }
 

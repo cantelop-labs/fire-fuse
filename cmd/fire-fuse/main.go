@@ -160,7 +160,16 @@ func recoverPersistedRuntimes(
 	}
 	for _, machine := range machines {
 		if machine.Runtime == (microvm.RuntimeOwnership{}) {
-			if machine.State == microvm.StateStopping {
+			switch machine.State {
+			case microvm.StateStarting:
+				if _, err := store.Fail(
+					machine.ID,
+					microvm.Failure{Reason: microvm.FailureRuntimeStart},
+					now().UTC(),
+				); err != nil {
+					return fmt.Errorf("fail interrupted microVM %s startup: %w", machine.ID, err)
+				}
+			case microvm.StateStopping:
 				if _, err := store.Transition(machine.ID, microvm.StateTerminated, now().UTC()); err != nil {
 					return fmt.Errorf("finish recovered microVM %s termination: %w", machine.ID, err)
 				}
