@@ -49,6 +49,7 @@ Delegate=yes
 DevicePolicy=closed
 DeviceAllow=/dev/kvm rwm
 DeviceAllow=/dev/net/tun rwm
+DeviceAllow=/dev/userfaultfd rwm
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 ProtectSystem=strict

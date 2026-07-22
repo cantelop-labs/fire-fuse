@@ -93,8 +93,9 @@ These operations and the upstream root boundary are described in Firecracker's
 
 The unit narrows access where compatible with those duties:
 
-- only `/dev/kvm` and `/dev/net/tun` are added to the closed device policy,
-  including the `mknod` access jailer needs to recreate them inside a chroot;
+- only `/dev/kvm`, `/dev/net/tun`, and `/dev/userfaultfd` are added to the
+  closed device policy, including the `mknod` access jailer needs to recreate
+  them inside a chroot;
 - the host filesystem is read-only except managed state and cgroup paths;
 - home directories and the host temporary directory are isolated;
 - kernel tunables, modules, logs, hostname, and clock are protected;

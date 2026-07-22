@@ -26,7 +26,7 @@ func TestServiceUnitPreservesRuntimeSafetyBoundaries(t *testing.T) {
 		"Service.RestrictNamespaces":     {"no"},
 		"Service.ProtectControlGroups":   {"no"},
 		"Service.DevicePolicy":           {"closed"},
-		"Service.DeviceAllow":            {"/dev/kvm rwm", "/dev/net/tun rwm"},
+		"Service.DeviceAllow":            {"/dev/kvm rwm", "/dev/net/tun rwm", "/dev/userfaultfd rwm"},
 		"Service.ReadWritePaths":         {"/var/lib/fire-fuse /sys/fs/cgroup"},
 		"Service.NoNewPrivileges":        {"yes"},
 	}
