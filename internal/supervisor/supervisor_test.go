@@ -32,6 +32,19 @@ var discardRuntimeCheckpoint microvm.RuntimeCheckpoint = func(microvm.RuntimeOwn
 	return nil
 }
 
+func newSupervisor(cfg config.Config, deps dependencies) *Supervisor {
+	if deps.processIdentity == nil {
+		deps.processIdentity = func(pid int) (microvm.ProcessIdentity, error) {
+			return microvm.ProcessIdentity{
+				PID:            pid,
+				BootID:         "64f53e4c-a999-4d4a-a49f-a93c148fbb03",
+				StartTimeTicks: 123,
+			}, nil
+		}
+	}
+	return newSupervisorWithDependencies(cfg, deps)
+}
+
 func newFakeProcess() *fakeProcess {
 	return &fakeProcess{done: make(chan struct{})}
 }
@@ -89,6 +102,13 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	var launched int
 	var clientSocket string
 	var allocated, tapCreated, forwardingApplied, forwardingRemoved, tapDeleted, released int
+	var identityPID int
+	var checkpoints []microvm.RuntimeOwnership
+	processIdentity := microvm.ProcessIdentity{
+		PID:            process.PID(),
+		BootID:         "8f648680-7a89-4d7e-8d89-9bc9f919cb2d",
+		StartTimeTicks: 456,
+	}
 	supervisor := newSupervisor(cfg, dependencies{
 		newLayout: firecracker.NewJailLayout,
 		prepare: func(layout firecracker.JailLayout, kernel, rootfs string, uid, gid int) error {
@@ -105,6 +125,10 @@ func TestSupervisorStartAndStop(t *testing.T) {
 		launch: func(context.Context, firecracker.JailLayout) (managedProcess, error) {
 			launched++
 			return process, nil
+		},
+		processIdentity: func(pid int) (microvm.ProcessIdentity, error) {
+			identityPID = pid
+			return processIdentity, nil
 		},
 		newClient: func(socket string) (bootClient, error) {
 			clientSocket = socket
@@ -150,18 +174,64 @@ func TestSupervisorStartAndStop(t *testing.T) {
 		},
 	})
 
-	runtime, err := supervisor.Start(context.Background(), machine, discardRuntimeCheckpoint)
+	runtime, err := supervisor.Start(context.Background(), machine, func(ownership microvm.RuntimeOwnership) error {
+		checkpoints = append(checkpoints, ownership)
+		return nil
+	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
-	wantRuntime := microvm.RuntimeInfo{Network: microvm.NetworkAssignment{
+	networkAssignment := microvm.NetworkAssignment{
 		GuestIP:   "172.16.0.2",
 		GatewayIP: "172.16.0.1",
 		Subnet:    "172.16.0.0/30",
 		GuestMAC:  "02:fc:ac:10:00:02",
-	}}
+	}
+	wantOwnership := microvm.RuntimeOwnership{
+		JailPrepared:      true,
+		AddressAllocated:  true,
+		TAPCreated:        true,
+		ForwardingApplied: true,
+		TAPName:           "ff0123456789abc",
+		Network:           networkAssignment,
+		Process:           processIdentity,
+	}
+	wantRuntime := microvm.RuntimeInfo{
+		Network:   networkAssignment,
+		Ownership: wantOwnership,
+	}
 	if runtime != wantRuntime {
 		t.Errorf("Start() runtime = %#v, want %#v", runtime, wantRuntime)
+	}
+	wantCheckpoints := []microvm.RuntimeOwnership{
+		{JailPrepared: true},
+		{
+			JailPrepared:     true,
+			AddressAllocated: true,
+			Network:          networkAssignment,
+		},
+		{
+			JailPrepared:     true,
+			AddressAllocated: true,
+			TAPCreated:       true,
+			TAPName:          "ff0123456789abc",
+			Network:          networkAssignment,
+		},
+		{
+			JailPrepared:      true,
+			AddressAllocated:  true,
+			TAPCreated:        true,
+			ForwardingApplied: true,
+			TAPName:           "ff0123456789abc",
+			Network:           networkAssignment,
+		},
+		wantOwnership,
+	}
+	if !reflect.DeepEqual(checkpoints, wantCheckpoints) {
+		t.Errorf("runtime checkpoints = %#v, want %#v", checkpoints, wantCheckpoints)
+	}
+	if identityPID != process.PID() {
+		t.Errorf("process identity PID = %d, want %d", identityPID, process.PID())
 	}
 	if !prepared || launched != 1 {
 		t.Errorf("prepared = %t, launch count = %d", prepared, launched)

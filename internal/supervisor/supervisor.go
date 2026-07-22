@@ -39,12 +39,13 @@ type bootClient interface {
 }
 
 type dependencies struct {
-	newLayout func(string, string, string) (firecracker.JailLayout, error)
-	prepare   func(firecracker.JailLayout, string, string, int, int) error
-	cleanup   func(firecracker.JailLayout) error
-	launch    func(context.Context, firecracker.JailLayout) (managedProcess, error)
-	newClient func(string) (bootClient, error)
-	network   *networkDependencies
+	newLayout       func(string, string, string) (firecracker.JailLayout, error)
+	prepare         func(firecracker.JailLayout, string, string, int, int) error
+	cleanup         func(firecracker.JailLayout) error
+	launch          func(context.Context, firecracker.JailLayout) (managedProcess, error)
+	processIdentity func(int) (microvm.ProcessIdentity, error)
+	newClient       func(string) (bootClient, error)
+	network         *networkDependencies
 }
 
 type networkDependencies struct {
@@ -65,9 +66,11 @@ type instanceNetwork struct {
 }
 
 type instance struct {
-	layout  firecracker.JailLayout
-	process managedProcess
-	network *instanceNetwork
+	layout          firecracker.JailLayout
+	jailPrepared    bool
+	process         managedProcess
+	processIdentity microvm.ProcessIdentity
+	network         *instanceNetwork
 }
 
 type operationSlot struct {
@@ -115,7 +118,7 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 		return nil, err
 	}
 
-	return newSupervisor(cfg, dependencies{
+	return newSupervisorWithDependencies(cfg, dependencies{
 		newLayout: firecracker.NewJailLayout,
 		prepare: func(layout firecracker.JailLayout, kernel, rootfs string, uid, gid int) error {
 			return layout.PrepareAssets(kernel, rootfs, uid, gid)
@@ -126,6 +129,7 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 		launch: func(ctx context.Context, layout firecracker.JailLayout) (managedProcess, error) {
 			return launcher.Start(ctx, layout)
 		},
+		processIdentity: readLinuxProcessIdentity,
 		newClient: func(socketPath string) (bootClient, error) {
 			return firecracker.NewClient(socketPath)
 		},
@@ -143,7 +147,7 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 	}), nil
 }
 
-func newSupervisor(cfg config.Config, deps dependencies) *Supervisor {
+func newSupervisorWithDependencies(cfg config.Config, deps dependencies) *Supervisor {
 	return &Supervisor{
 		config: cfg,
 		deps:   deps,
@@ -161,7 +165,7 @@ func (s *Supervisor) Validate(spec microvm.CreateSpec) error {
 func (s *Supervisor) Start(
 	ctx context.Context,
 	machine microvm.Machine,
-	_ microvm.RuntimeCheckpoint,
+	checkpoint microvm.RuntimeCheckpoint,
 ) (microvm.RuntimeInfo, error) {
 	slot := s.slotFor(machine.ID)
 	slot.mu.Lock()
@@ -169,6 +173,9 @@ func (s *Supervisor) Start(
 
 	if slot.instance != nil {
 		if slot.instance.process != nil && !processExited(slot.instance.process) {
+			if err := checkpointOwnership(checkpoint, slot.instance, "finding an existing runtime"); err != nil {
+				return microvm.RuntimeInfo{}, err
+			}
 			return runtimeInfo(slot.instance), nil
 		}
 		if err := s.cleanupInstance(context.Background(), machine.ID, slot.instance); err != nil {
@@ -195,7 +202,10 @@ func (s *Supervisor) Start(
 		return microvm.RuntimeInfo{}, fmt.Errorf("prepare Firecracker jail: %w", err)
 	}
 
-	owned := &instance{layout: layout}
+	owned := &instance{layout: layout, jailPrepared: true}
+	if err := checkpointOwnership(checkpoint, owned, "preparing the jail"); err != nil {
+		return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, err)
+	}
 	var networkInterface *firecracker.NetworkInterface
 	bootArgs := profile.BootArgs
 	if s.deps.network != nil {
@@ -206,6 +216,9 @@ func (s *Supervisor) Start(
 		owned.network = &instanceNetwork{
 			addressAllocated: true,
 			allocation:       allocation,
+		}
+		if err := checkpointOwnership(checkpoint, owned, "allocating network addresses"); err != nil {
+			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, err)
 		}
 		kernelIPArgument, err := network.KernelIPArgument(allocation, guestInterfaceID)
 		if err != nil {
@@ -224,9 +237,15 @@ func (s *Supervisor) Start(
 			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("create TAP device: %w", err))
 		}
 		owned.network.tapName = tapName
+		if err := checkpointOwnership(checkpoint, owned, "creating the TAP device"); err != nil {
+			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, err)
+		}
 		owned.network.forwardingOwned = true
 		if err := s.deps.network.applyForwarding(ctx, tapName, allocation); err != nil {
 			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("apply network forwarding: %w", err))
+		}
+		if err := checkpointOwnership(checkpoint, owned, "applying network forwarding"); err != nil {
+			return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, err)
 		}
 		networkInterface = &firecracker.NetworkInterface{
 			InterfaceID:    guestInterfaceID,
@@ -240,6 +259,14 @@ func (s *Supervisor) Start(
 		return microvm.RuntimeInfo{}, s.cleanupStartFailure(slot, machine.ID, owned, fmt.Errorf("launch Firecracker: %w", err))
 	}
 	owned.process = process
+	identity, err := s.deps.processIdentity(process.PID())
+	if err != nil {
+		return microvm.RuntimeInfo{}, s.rollback(slot, machine.ID, owned, fmt.Errorf("capture Firecracker process identity: %w", err))
+	}
+	owned.processIdentity = identity
+	if err := checkpointOwnership(checkpoint, owned, "launching the Firecracker process"); err != nil {
+		return microvm.RuntimeInfo{}, s.rollback(slot, machine.ID, owned, err)
+	}
 	client, err := s.deps.newClient(layout.HostAPISocket)
 	if err != nil {
 		return microvm.RuntimeInfo{}, s.rollback(slot, machine.ID, owned, fmt.Errorf("create Firecracker API client: %w", err))
@@ -266,16 +293,60 @@ func (s *Supervisor) Start(
 }
 
 func runtimeInfo(owned *instance) microvm.RuntimeInfo {
-	if owned == nil || owned.network == nil {
+	if owned == nil {
 		return microvm.RuntimeInfo{}
 	}
-	allocation := owned.network.allocation
-	return microvm.RuntimeInfo{Network: microvm.NetworkAssignment{
+	return microvm.RuntimeInfo{
+		Network:   networkAssignment(owned.network),
+		Ownership: runtimeOwnership(owned),
+	}
+}
+
+func runtimeOwnership(owned *instance) microvm.RuntimeOwnership {
+	if owned == nil {
+		return microvm.RuntimeOwnership{}
+	}
+	ownership := microvm.RuntimeOwnership{
+		JailPrepared: owned.jailPrepared,
+		Process:      owned.processIdentity,
+	}
+	if owned.network != nil {
+		ownership.AddressAllocated = owned.network.addressAllocated
+		ownership.TAPCreated = owned.network.tapOwned
+		ownership.ForwardingApplied = owned.network.forwardingOwned
+		ownership.TAPName = owned.network.tapName
+		if owned.network.addressAllocated {
+			ownership.Network = networkAssignment(owned.network)
+		}
+	}
+	return ownership
+}
+
+func networkAssignment(owned *instanceNetwork) microvm.NetworkAssignment {
+	if owned == nil || !owned.addressAllocated {
+		return microvm.NetworkAssignment{}
+	}
+	allocation := owned.allocation
+	return microvm.NetworkAssignment{
 		GuestIP:   allocation.GuestIP.String(),
 		GatewayIP: allocation.HostIP.String(),
 		Subnet:    allocation.Subnet.String(),
 		GuestMAC:  allocation.GuestMAC,
-	}}
+	}
+}
+
+func checkpointOwnership(
+	checkpoint microvm.RuntimeCheckpoint,
+	owned *instance,
+	action string,
+) error {
+	if checkpoint == nil {
+		return errors.New("checkpoint runtime ownership: callback is nil")
+	}
+	if err := checkpoint(runtimeOwnership(owned)); err != nil {
+		return fmt.Errorf("checkpoint runtime ownership after %s: %w", action, err)
+	}
+	return nil
 }
 
 func classifyProfileError(err error) error {
