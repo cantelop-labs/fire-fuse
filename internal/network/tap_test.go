@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -92,6 +94,47 @@ func TestTAPAlias(t *testing.T) {
 	}
 	if _, err := TAPAlias("../vm"); !errors.Is(err, ErrInvalidVMID) {
 		t.Errorf("TAPAlias() error = %v, want ErrInvalidVMID", err)
+	}
+}
+
+func TestValidateTAPOwnership(t *testing.T) {
+	name, err := TAPName("vm-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTAPOwnership(name, "fire-fuse:vm-test"); err != nil {
+		t.Errorf("ValidateTAPOwnership() error = %v", err)
+	}
+	for _, alias := range []string{"", "someone-else:vm-test", "fire-fuse:vm-other", "fire-fuse:../vm"} {
+		if err := ValidateTAPOwnership(name, alias); !errors.Is(err, ErrInvalidTAPOwnership) {
+			t.Errorf("ValidateTAPOwnership(%q) error = %v, want ErrInvalidTAPOwnership", alias, err)
+		}
+	}
+}
+
+func TestReadTAPAlias(t *testing.T) {
+	name, err := TAPName("vm-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	classPath := t.TempDir()
+	interfacePath := filepath.Join(classPath, name)
+	if err := os.Mkdir(interfacePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(interfacePath, "ifalias"), []byte("fire-fuse:vm-test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	alias, err := readTAPAliasAt(classPath, name)
+	if err != nil {
+		t.Fatalf("readTAPAliasAt() error = %v", err)
+	}
+	if alias != "fire-fuse:vm-test" {
+		t.Errorf("alias = %q, want fire-fuse:vm-test", alias)
+	}
+	if _, err := readTAPAliasAt(classPath, "eth0"); !errors.Is(err, ErrInvalidTAPOwnership) {
+		t.Errorf("readTAPAliasAt(unmanaged) error = %v, want ErrInvalidTAPOwnership", err)
 	}
 }
 

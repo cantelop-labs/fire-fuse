@@ -173,6 +173,9 @@ paths. Startup also inventories the reserved jail directory and deterministic
 TAP namespace, plus tagged rules in the `FORWARD` and `POSTROUTING` chains.
 Unowned resources are reported and block startup, but are not automatically
 deleted.
+Candidate TAPs must have an alias whose VM ID derives that exact deterministic
+interface name. Missing or mismatched aliases are reported as ambiguous, while
+valid aliases without a durable record are reported as owned orphans.
 Each VM directory contains a strict, versioned `fire-fuse-runtime.json`
 manifest binding it to its derived VM ID. Missing, malformed, mismatched, and
 symlinked manifests are treated as ambiguous rather than trusted as ownership.

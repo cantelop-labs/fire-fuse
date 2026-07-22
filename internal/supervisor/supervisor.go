@@ -55,6 +55,7 @@ type dependencies struct {
 	terminateProcess func(context.Context, microvm.ProcessIdentity, time.Duration, time.Duration) (processTerminationResult, error)
 	readJailRoot     func(string) ([]os.DirEntry, error)
 	listInterfaces   func() ([]net.Interface, error)
+	readTAPAlias     func(string) (string, error)
 	listFirewall     func(context.Context) ([]network.OwnedFirewallRule, error)
 	newClient        func(string) (bootClient, error)
 	network          *networkDependencies
@@ -138,6 +139,7 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 		terminateProcess: terminateVerifiedLinuxProcess,
 		readJailRoot:     os.ReadDir,
 		listInterfaces:   net.Interfaces,
+		readTAPAlias:     network.ReadTAPAlias,
 		listFirewall:     forwardingManager.ListOwnedRules,
 		newClient: func(socketPath string) (bootClient, error) {
 			return firecracker.NewClient(socketPath)
@@ -184,12 +186,13 @@ func (s *Supervisor) Validate(spec microvm.CreateSpec) error {
 // CheckForOrphans identifies resources in fire-fuse's reserved namespaces that
 // have no durable owner. It never mutates or deletes the discovered resources.
 func (s *Supervisor) CheckForOrphans(machines []microvm.Machine) error {
-	if s.deps.readJailRoot == nil || s.deps.listInterfaces == nil {
+	if s.deps.readJailRoot == nil || s.deps.listInterfaces == nil ||
+		s.deps.readTAPAlias == nil || s.deps.listFirewall == nil {
 		return errors.New("inspect orphaned resources: inventory dependencies are unavailable")
 	}
 
 	expectedJails := make(map[string]struct{})
-	expectedTAPs := make(map[string]struct{})
+	expectedTAPs := make(map[string]string)
 	expectedFirewall := make(map[string]struct{})
 	jailRoot := filepath.Join(s.config.RuntimeDir, filepath.Base(s.config.FirecrackerBin))
 	for _, machine := range machines {
@@ -214,7 +217,11 @@ func (s *Supervisor) CheckForOrphans(machines []microvm.Machine) error {
 					tapName,
 				)
 			}
-			expectedTAPs[tapName] = struct{}{}
+			alias, err := network.TAPAlias(machine.ID)
+			if err != nil {
+				return fmt.Errorf("derive owned TAP alias for orphan detection: %w", err)
+			}
+			expectedTAPs[tapName] = alias
 		}
 		if machine.Runtime.ForwardingApplied {
 			expectedFirewall[network.FirewallOwnershipComment(machine.Runtime.TAPName)] = struct{}{}
@@ -252,12 +259,19 @@ func (s *Supervisor) CheckForOrphans(machines []microvm.Machine) error {
 		if !network.IsManagedTAPName(hostInterface.Name) {
 			continue
 		}
-		if _, expected := expectedTAPs[hostInterface.Name]; !expected {
-			orphanTAPs = append(orphanTAPs, hostInterface.Name)
+		alias, err := s.deps.readTAPAlias(hostInterface.Name)
+		if err != nil {
+			return fmt.Errorf("inventory TAP %s ownership alias: %w", hostInterface.Name, err)
 		}
-	}
-	if s.deps.listFirewall == nil {
-		return errors.New("inspect orphaned resources: firewall inventory dependency is unavailable")
+		expectedAlias, expected := expectedTAPs[hostInterface.Name]
+		if expected && alias == expectedAlias {
+			continue
+		}
+		classification := "ambiguous"
+		if !expected && network.ValidateTAPOwnership(hostInterface.Name, alias) == nil {
+			classification = "owned-orphan"
+		}
+		orphanTAPs = append(orphanTAPs, fmt.Sprintf("%s(alias=%q,%s)", hostInterface.Name, alias, classification))
 	}
 	firewallRules, err := s.deps.listFirewall(context.Background())
 	if err != nil {

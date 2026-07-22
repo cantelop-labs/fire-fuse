@@ -43,6 +43,16 @@ func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 		listInterfaces: func() ([]net.Interface, error) {
 			return []net.Interface{{Name: "eth0"}, {Name: knownTAP}, {Name: orphanTAP}}, nil
 		},
+		readTAPAlias: func(name string) (string, error) {
+			switch name {
+			case knownTAP:
+				return network.TAPAlias("vm-known")
+			case orphanTAP:
+				return network.TAPAlias("vm-orphan")
+			default:
+				return "", errors.New("unexpected TAP alias request")
+			}
+		},
 		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) {
 			return []network.OwnedFirewallRule{
 				{Table: "filter", Chain: "FORWARD", Comment: network.FirewallOwnershipComment(knownTAP)},
@@ -75,6 +85,7 @@ func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 	if !strings.Contains(err.Error(), orphanJail) ||
 		!strings.Contains(err.Error(), ambiguousJail) ||
 		!strings.Contains(err.Error(), orphanTAP) ||
+		!strings.Contains(err.Error(), "owned-orphan") ||
 		!strings.Contains(err.Error(), network.FirewallOwnershipComment(orphanTAP)) {
 		t.Errorf("CheckForOrphans() error = %v, want orphan jail, TAP, and firewall rule", err)
 	}
@@ -83,6 +94,39 @@ func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), network.FirewallOwnershipComment(knownTAP)) {
 		t.Errorf("CheckForOrphans() reported owned firewall rule: %v", err)
+	}
+}
+
+func TestSupervisorReportsMismatchedTAPAlias(t *testing.T) {
+	name, err := network.TAPName("vm-known")
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := newSupervisor(testConfig(), dependencies{
+		readJailRoot: func(string) ([]os.DirEntry, error) { return nil, os.ErrNotExist },
+		listInterfaces: func() ([]net.Interface, error) {
+			return []net.Interface{{Name: name}}, nil
+		},
+		readTAPAlias: func(string) (string, error) { return "fire-fuse:vm-other", nil },
+		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) {
+			return nil, nil
+		},
+	})
+	machine := testMachine()
+	machine.ID = "vm-known"
+	machine.Runtime = microvm.RuntimeOwnership{
+		JailPrepared:     true,
+		AddressAllocated: true,
+		TAPCreated:       true,
+		TAPName:          name,
+		Network: microvm.NetworkAssignment{
+			GuestIP: "172.16.0.2", GatewayIP: "172.16.0.1", Subnet: "172.16.0.0/30", GuestMAC: "02:fc:ac:10:00:02",
+		},
+	}
+
+	err = supervisor.CheckForOrphans([]microvm.Machine{machine})
+	if !errors.Is(err, ErrOrphanedResources) || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("CheckForOrphans() error = %v, want ambiguous TAP orphan", err)
 	}
 }
 
@@ -102,6 +146,10 @@ func TestSupervisorOrphanInventoryAllowsCleanHost(t *testing.T) {
 		listInterfaces: func() ([]net.Interface, error) {
 			return []net.Interface{{Name: "lo"}, {Name: "eth0"}}, nil
 		},
+		readTAPAlias: func(string) (string, error) {
+			t.Fatal("TAP alias read without a managed interface")
+			return "", nil
+		},
 		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) { return nil, nil },
 	})
 
@@ -115,6 +163,7 @@ func TestSupervisorOrphanInventoryReportsFirewallFailure(t *testing.T) {
 	supervisor := newSupervisor(testConfig(), dependencies{
 		readJailRoot:   func(string) ([]os.DirEntry, error) { return nil, os.ErrNotExist },
 		listInterfaces: func() ([]net.Interface, error) { return nil, nil },
+		readTAPAlias:   func(string) (string, error) { return "", nil },
 		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) {
 			return nil, wantErr
 		},
@@ -131,6 +180,10 @@ func TestSupervisorOrphanInventoryReportsReadFailures(t *testing.T) {
 		readJailRoot: func(string) ([]os.DirEntry, error) { return nil, wantErr },
 		listInterfaces: func() ([]net.Interface, error) {
 			t.Fatal("interfaces listed after jail inventory failure")
+			return nil, nil
+		},
+		readTAPAlias: func(string) (string, error) { return "", nil },
+		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) {
 			return nil, nil
 		},
 	})

@@ -26,11 +26,12 @@ const (
 )
 
 var (
-	ErrInvalidTAPConfig = errors.New("invalid TAP manager configuration")
-	ErrInvalidVMID      = errors.New("invalid microVM ID")
-	ErrTAPNotFound      = errors.New("TAP device not found")
-	vmIDPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
-	managedTAPPattern   = regexp.MustCompile(fmt.Sprintf(
+	ErrInvalidTAPConfig    = errors.New("invalid TAP manager configuration")
+	ErrInvalidTAPOwnership = errors.New("invalid TAP ownership marker")
+	ErrInvalidVMID         = errors.New("invalid microVM ID")
+	ErrTAPNotFound         = errors.New("TAP device not found")
+	vmIDPattern            = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
+	managedTAPPattern      = regexp.MustCompile(fmt.Sprintf(
 		`^%s[0-9a-f]{%d}$`,
 		regexp.QuoteMeta(tapNamePrefix),
 		linuxInterfaceNameMax-len(tapNamePrefix),
@@ -83,6 +84,35 @@ func TAPAlias(vmID string) (string, error) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidVMID, vmID)
 	}
 	return tapAliasPrefix + vmID, nil
+}
+
+// ValidateTAPOwnership verifies that an alias VM ID derives the interface name.
+func ValidateTAPOwnership(name, alias string) error {
+	if !strings.HasPrefix(alias, tapAliasPrefix) {
+		return ErrInvalidTAPOwnership
+	}
+	vmID := strings.TrimPrefix(alias, tapAliasPrefix)
+	expectedName, err := TAPName(vmID)
+	if err != nil || expectedName != name {
+		return ErrInvalidTAPOwnership
+	}
+	return nil
+}
+
+// ReadTAPAlias reads one managed interface's Linux ownership alias.
+func ReadTAPAlias(name string) (string, error) {
+	return readTAPAliasAt("/sys/class/net", name)
+}
+
+func readTAPAliasAt(networkClassPath, name string) (string, error) {
+	if !IsManagedTAPName(name) {
+		return "", fmt.Errorf("%w: unmanaged interface name %q", ErrInvalidTAPOwnership, name)
+	}
+	alias, err := os.ReadFile(filepath.Join(networkClassPath, name, "ifalias"))
+	if err != nil {
+		return "", fmt.Errorf("read TAP %s alias: %w", name, err)
+	}
+	return strings.TrimSpace(string(alias)), nil
 }
 
 // Create creates an owned TAP device, assigns its host address, and brings it up.
