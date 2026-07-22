@@ -150,6 +150,33 @@ func (s *SQLiteStore) List() ([]Machine, error) {
 	return machines, nil
 }
 
+// CheckpointRuntime transactionally records partial host resource ownership
+// without changing lifecycle state or guest-visible networking.
+func (s *SQLiteStore) CheckpointRuntime(
+	id string,
+	ownership RuntimeOwnership,
+	at time.Time,
+) (Machine, error) {
+	if err := ownership.Validate(); err != nil {
+		return Machine{}, err
+	}
+	return s.mutate(id, func(machine Machine) (Machine, error) {
+		if machine.State == StateRunning || machine.State == StateTerminated {
+			return Machine{}, fmt.Errorf(
+				"%w: cannot checkpoint runtime ownership from %s",
+				ErrInvalidTransition,
+				machine.State,
+			)
+		}
+		if machine.Runtime == ownership {
+			return machine, nil
+		}
+		machine.Runtime = ownership
+		machine.UpdatedAt = at
+		return machine, nil
+	})
+}
+
 // Activate atomically records runtime ownership and enters the running state.
 func (s *SQLiteStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error) {
 	if err := runtime.Ownership.Validate(); err != nil {

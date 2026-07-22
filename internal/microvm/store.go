@@ -19,6 +19,7 @@ type Store interface {
 	Create(Machine) error
 	Get(id string) (Machine, error)
 	List() ([]Machine, error)
+	CheckpointRuntime(id string, ownership RuntimeOwnership, at time.Time) (Machine, error)
 	Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error)
 	Transition(id string, next State, at time.Time) (Machine, error)
 	Fail(id string, failure Failure, at time.Time) (Machine, error)
@@ -75,6 +76,41 @@ func (s *MemoryStore) List() ([]Machine, error) {
 	})
 
 	return machines, nil
+}
+
+// CheckpointRuntime records partial host resource ownership without changing
+// lifecycle state or exposing a guest network assignment.
+func (s *MemoryStore) CheckpointRuntime(
+	id string,
+	ownership RuntimeOwnership,
+	at time.Time,
+) (Machine, error) {
+	if err := ownership.Validate(); err != nil {
+		return Machine{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	machine, exists := s.machines[id]
+	if !exists {
+		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if machine.State == StateRunning || machine.State == StateTerminated {
+		return Machine{}, fmt.Errorf(
+			"%w: cannot checkpoint runtime ownership from %s",
+			ErrInvalidTransition,
+			machine.State,
+		)
+	}
+	if machine.Runtime == ownership {
+		return machine, nil
+	}
+
+	machine.Runtime = ownership
+	machine.UpdatedAt = at
+	s.machines[id] = machine
+	return machine, nil
 }
 
 // Activate atomically records runtime information and transitions a starting
