@@ -16,6 +16,7 @@ func TestLoad(t *testing.T) {
   "jailer_uid": 1000,
   "jailer_gid": 1000,
   "runtime_dir": "/var/lib/fire-fuse",
+  "state_db": "/var/lib/fire-fuse/state.db",
   "network": {
     "ip_bin": "/usr/sbin/ip",
     "iptables_bin": "/usr/sbin/iptables",
@@ -39,6 +40,9 @@ func TestLoad(t *testing.T) {
 	}
 	if cfg.FirecrackerBin != "/usr/local/bin/firecracker" {
 		t.Errorf("FirecrackerBin = %q", cfg.FirecrackerBin)
+	}
+	if cfg.StateDB != "/var/lib/fire-fuse/state.db" {
+		t.Errorf("StateDB = %q", cfg.StateDB)
 	}
 	if cfg.Network.IPBin != "/usr/sbin/ip" ||
 		cfg.Network.IPTablesBin != "/usr/sbin/iptables" ||
@@ -77,6 +81,11 @@ func TestValidate(t *testing.T) {
 		{name: "relative runtime directory", change: func(c *Config) { c.RuntimeDir = "var/fire-fuse" }},
 		{name: "root runtime directory", change: func(c *Config) { c.RuntimeDir = "/" }},
 		{name: "unclean runtime directory", change: func(c *Config) { c.RuntimeDir = "/var/lib/../fire-fuse" }},
+		{name: "missing state database", change: func(c *Config) { c.StateDB = "" }},
+		{name: "relative state database", change: func(c *Config) { c.StateDB = "state.db" }},
+		{name: "root state database", change: func(c *Config) { c.StateDB = "/" }},
+		{name: "unclean state database", change: func(c *Config) { c.StateDB = "/var/lib/fire-fuse/../state.db" }},
+		{name: "runtime directory as state database", change: func(c *Config) { c.StateDB = c.RuntimeDir }},
 		{name: "missing ip binary", change: func(c *Config) { c.Network.IPBin = "" }},
 		{name: "relative ip binary", change: func(c *Config) { c.Network.IPBin = "sbin/ip" }},
 		{name: "missing iptables binary", change: func(c *Config) { c.Network.IPTablesBin = "" }},
@@ -139,6 +148,7 @@ func validConfig() Config {
 		JailerUID:      1000,
 		JailerGID:      1000,
 		RuntimeDir:     "/var/lib/fire-fuse",
+		StateDB:        "/var/lib/fire-fuse/state.db",
 		Network: NetworkConfig{
 			IPBin:       "/usr/sbin/ip",
 			IPTablesBin: "/usr/sbin/iptables",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -40,7 +41,18 @@ func main() {
 		logger.Error("could not construct Firecracker supervisor", "error", err)
 		os.Exit(1)
 	}
-	store := microvm.NewMemoryStore()
+	store, err := microvm.OpenSQLiteStore(cfg.StateDB)
+	if err != nil {
+		logger.Error("could not open lifecycle state database", "path", cfg.StateDB, "error", err)
+		os.Exit(1)
+	}
+	if err := rejectUnrecoveredRuntimes(store); err != nil {
+		logger.Error("lifecycle state requires startup recovery", "error", err)
+		if closeErr := store.Close(); closeErr != nil {
+			logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", closeErr)
+		}
+		os.Exit(1)
+	}
 	lifecycle := microvm.NewServiceWithSupervisor(store, runtimeSupervisor)
 	server := &http.Server{
 		Addr: *listenAddress,
@@ -86,9 +98,29 @@ func main() {
 		logger.Error("microVM shutdown incomplete", "error", err)
 		shutdownFailed = true
 	}
+	if err := store.Close(); err != nil {
+		logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", err)
+		shutdownFailed = true
+	}
 	if shutdownFailed {
 		os.Exit(1)
 	}
 
 	logger.Info("HTTP server and microVMs stopped")
+}
+
+// rejectUnrecoveredRuntimes prevents the API from forgetting host resources
+// left by a previous process. The startup recovery step will replace this
+// temporary fail-closed boundary with verified cleanup.
+func rejectUnrecoveredRuntimes(store microvm.Store) error {
+	machines, err := store.List()
+	if err != nil {
+		return fmt.Errorf("list persisted microVMs: %w", err)
+	}
+	for _, machine := range machines {
+		if machine.Runtime != (microvm.RuntimeOwnership{}) {
+			return fmt.Errorf("microVM %s still owns runtime resources", machine.ID)
+		}
+	}
+	return nil
 }

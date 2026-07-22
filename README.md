@@ -49,8 +49,8 @@ The request waits for Firecracker's API socket, configures the guest, and issues
 `InstanceStart`. On success, the API returns `202 Accepted` with a record in the
 `running` state. The record includes the guest-visible assignment as a `network`
 object with `guest_ip`, `gateway_ip`, `subnet`, and `guest_mac` fields. Records
-without an assignment omit that object. Records are held only in memory and are
-lost when fire-fuse restarts.
+without an assignment omit that object. Lifecycle records are stored in the
+configured SQLite database and survive fire-fuse process restarts.
 
 Creation errors use stable categories: malformed specifications return
 `invalid_request`, missing profiles return `unknown_profile`, and Firecracker
@@ -87,9 +87,9 @@ so another DELETE can retry it.
 
 ## Host configuration
 
-`config.example.json` documents the host-owned Firecracker, jailer, runtime, and
-profile paths, plus the `ip` and `iptables` binaries and private IPv4 pool used
-for networking.
+`config.example.json` documents the host-owned Firecracker, jailer, runtime,
+SQLite state database, and profile paths, plus the `ip` and `iptables` binaries
+and private IPv4 pool used for networking.
 Configuration decoding is strict, and all paths must be absolute. Profile names
 are the only boot-artifact selector exposed to API callers.
 
