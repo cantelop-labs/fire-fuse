@@ -14,15 +14,22 @@ func TestCheck(t *testing.T) {
 	cfg := hostFixture(t)
 	var ownership struct{ uid, gid int }
 
+	var trustedFields []string
 	if err := check(cfg, "/dev/null", forwardingFixture(t, "1\n"), func(_ string, uid, gid int) error {
 		ownership.uid = uid
 		ownership.gid = gid
+		return nil
+	}, func(field, _ string) error {
+		trustedFields = append(trustedFields, field)
 		return nil
 	}); err != nil {
 		t.Fatalf("check() error = %v", err)
 	}
 	if ownership.uid != cfg.JailerUID || ownership.gid != cfg.JailerGID {
 		t.Errorf("ownership probe = %d:%d, want %d:%d", ownership.uid, ownership.gid, cfg.JailerUID, cfg.JailerGID)
+	}
+	if got := strings.Join(trustedFields, ","); got != "runtime_dir,state_db parent" {
+		t.Errorf("trusted directory checks = %q, want runtime and state parent", got)
 	}
 	entries, err := os.ReadDir(cfg.RuntimeDir)
 	if err != nil {
@@ -120,7 +127,7 @@ func TestCheckReportsHostProblems(t *testing.T) {
 			if forwardingValue == "" {
 				forwardingValue = "1\n"
 			}
-			err := check(cfg, kvmPath, forwardingFixture(t, forwardingValue), chown)
+			err := check(cfg, kvmPath, forwardingFixture(t, forwardingValue), chown, trustAllDirectories)
 			if !errors.Is(err, ErrHostUnavailable) {
 				t.Fatalf("check() error = %v, want ErrHostUnavailable", err)
 			}
@@ -138,13 +145,48 @@ func TestCheckAggregatesProblems(t *testing.T) {
 	cfg.Network.IPBin = filepath.Join(t.TempDir(), "missing-ip")
 	cfg.Network.IPTablesBin = filepath.Join(t.TempDir(), "missing-iptables")
 
-	err := check(cfg, "/dev/null", forwardingFixture(t, "1\n"), func(string, int, int) error { return nil })
+	err := check(
+		cfg,
+		"/dev/null",
+		forwardingFixture(t, "1\n"),
+		func(string, int, int) error { return nil },
+		trustAllDirectories,
+	)
 	if err == nil ||
 		!strings.Contains(err.Error(), "missing-firecracker") ||
 		!strings.Contains(err.Error(), "missing-jailer") ||
 		!strings.Contains(err.Error(), "missing-ip") ||
 		!strings.Contains(err.Error(), "missing-iptables") {
 		t.Fatalf("check() error = %v, want all missing executables", err)
+	}
+}
+
+func TestRuntimeTrustFailureSkipsOwnershipProbe(t *testing.T) {
+	cfg := hostFixture(t)
+	wantErr := errors.New("unsafe runtime hierarchy")
+	chownCalled := false
+	checkTrust := func(field, _ string) error {
+		if field == "runtime_dir" {
+			return wantErr
+		}
+		return nil
+	}
+
+	err := check(
+		cfg,
+		"/dev/null",
+		forwardingFixture(t, "1\n"),
+		func(string, int, int) error {
+			chownCalled = true
+			return nil
+		},
+		checkTrust,
+	)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("check() error = %v, want runtime trust failure", err)
+	}
+	if chownCalled {
+		t.Fatal("runtime ownership probe ran after trust validation failed")
 	}
 }
 
@@ -186,6 +228,7 @@ func hostFixture(t *testing.T) config.Config {
 		JailerUID:      1000,
 		JailerGID:      1000,
 		RuntimeDir:     runtimeDir,
+		StateDB:        filepath.Join(runtimeDir, "state.db"),
 		Network: config.NetworkConfig{
 			IPBin:       write("ip", "binary", 0o700),
 			IPTablesBin: write("iptables", "binary", 0o700),
@@ -199,4 +242,8 @@ func hostFixture(t *testing.T) config.Config {
 			},
 		},
 	}
+}
+
+func trustAllDirectories(string, string) error {
+	return nil
 }

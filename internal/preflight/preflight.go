@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/stepandel/fire-fuse/internal/config"
+	"github.com/stepandel/fire-fuse/internal/hostpath"
 )
 
 const (
@@ -19,13 +21,19 @@ const (
 var ErrHostUnavailable = errors.New("firecracker host is unavailable")
 
 type chownFunc func(string, int, int) error
+type trustedDirectoryChecker func(string, string) error
 
 // Check verifies host resources without starting a microVM.
 func Check(cfg config.Config) error {
-	return check(cfg, kvmDevicePath, ipv4ForwardingPath, os.Chown)
+	return check(cfg, kvmDevicePath, ipv4ForwardingPath, os.Chown, hostpath.CheckTrustedDirectory)
 }
 
-func check(cfg config.Config, kvmPath, forwardingPath string, chown chownFunc) error {
+func check(
+	cfg config.Config,
+	kvmPath, forwardingPath string,
+	chown chownFunc,
+	checkTrustedDirectory trustedDirectoryChecker,
+) error {
 	var checks []error
 	checks = append(checks, checkKVM(kvmPath))
 	checks = append(checks, checkIPv4Forwarding(forwardingPath))
@@ -33,7 +41,14 @@ func check(cfg config.Config, kvmPath, forwardingPath string, chown chownFunc) e
 	checks = append(checks, checkExecutable("jailer_bin", cfg.JailerBin))
 	checks = append(checks, checkExecutable("network.ip_bin", cfg.Network.IPBin))
 	checks = append(checks, checkExecutable("network.iptables_bin", cfg.Network.IPTablesBin))
-	checks = append(checks, checkRuntimeDirectory(cfg.RuntimeDir, cfg.JailerUID, cfg.JailerGID, chown))
+	checks = append(checks, checkRuntimeDirectory(
+		cfg.RuntimeDir,
+		cfg.JailerUID,
+		cfg.JailerGID,
+		chown,
+		checkTrustedDirectory,
+	))
+	checks = append(checks, checkTrustedDirectory("state_db parent", filepath.Dir(cfg.StateDB)))
 
 	profileNames := make([]string, 0, len(cfg.Profiles))
 	for name := range cfg.Profiles {
@@ -122,7 +137,15 @@ func checkReadable(field, path string) error {
 	return nil
 }
 
-func checkRuntimeDirectory(path string, uid, gid int, chown chownFunc) error {
+func checkRuntimeDirectory(
+	path string,
+	uid, gid int,
+	chown chownFunc,
+	checkTrustedDirectory trustedDirectoryChecker,
+) error {
+	if err := checkTrustedDirectory("runtime_dir", path); err != nil {
+		return err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("inspect runtime_dir %s: %w", path, err)

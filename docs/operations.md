@@ -101,6 +101,10 @@ Important checks include:
 - `jailer_uid` and `jailer_gid` are nonzero and reserved for jailed runtimes.
 - `runtime_dir` names the existing runtime hierarchy.
 - `state_db` names a file, not a directory.
+- The configured and resolved `runtime_dir`, the `state_db` parent, and every
+  ancestor back to `/` are owned by root and are not group- or world-writable.
+  Root-controlled symlinks are allowed; preflight validates both the path that
+  controls each symlink and its resolved directory hierarchy.
 - `network.address_pool` is a canonical private IPv4 prefix containing enough
   `/30` subnets for `limits.max_vms`.
 - VM, total-vCPU, total-memory, and concurrent-start limits reflect real host
