@@ -34,6 +34,11 @@ sudo go run ./cmd/fire-fuse -config /etc/fire-fuse/config.json
 
 ## Real Firecracker integration tests
 
+A reproducible Hetzner dedicated-server staging deployment, including Robot API
+helpers, a host installer, systemd configuration, and a guest-reachability
+qualification run, is documented in
+[deploy/hetzner/README.md](deploy/hetzner/README.md).
+
 The real-host harness is disabled during ordinary `go test ./...` runs because
 it requires Linux, `/dev/kvm`, root networking privileges, Firecracker and
 jailer binaries, and compatible kernel/rootfs fixtures. A dedicated integration
@@ -64,6 +69,9 @@ recorded PID and releases every persisted resource through startup recovery.
 A process-crash test kills Firecracker through a Linux pidfd, verifies that the
 background watcher durably records `failed/runtime_exited`, and then checks that
 terminating the failed record releases all remaining ownership.
+Set `FIRE_FUSE_INTEGRATION_GUEST_TCP_PORT` to make the lifecycle test also wait
+for a TCP service started by the guest image. The Hetzner staging runner requires
+this probe so `InstanceStart` alone cannot count as a successful guest boot.
 
 The server listens on `127.0.0.1:8080` by default. Because the API does not have
 authentication, `-listen` accepts only a numeric IPv4 or IPv6 loopback address

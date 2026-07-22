@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	integrationEnabledEnv = "FIRE_FUSE_INTEGRATION"
-	integrationConfigEnv  = "FIRE_FUSE_INTEGRATION_CONFIG"
-	integrationProfileEnv = "FIRE_FUSE_INTEGRATION_PROFILE"
+	integrationEnabledEnv      = "FIRE_FUSE_INTEGRATION"
+	integrationConfigEnv       = "FIRE_FUSE_INTEGRATION_CONFIG"
+	integrationProfileEnv      = "FIRE_FUSE_INTEGRATION_PROFILE"
+	integrationGuestTCPPortEnv = "FIRE_FUSE_INTEGRATION_GUEST_TCP_PORT"
 )
 
 type harness struct {
