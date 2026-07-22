@@ -1,0 +1,25 @@
+[Unit]
+Description=fire-fuse Firecracker orchestrator
+Documentation=https://github.com/stepandel/fire-fuse
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/var/lib/fire-fuse
+ExecStartPre=/usr/bin/test -c /dev/kvm
+ExecStart=/usr/local/bin/fire-fuse -config /etc/fire-fuse/config.json -listen 127.0.0.1:8080
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45s
+# Signal the orchestrator first so it can terminate and clean every guest;
+# systemd kills any remaining child only after TimeoutStopSec.
+KillMode=mixed
+UMask=0027
+LimitNOFILE=1048576
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

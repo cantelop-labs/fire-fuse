@@ -1,5 +1,6 @@
 # Local build output
 /bin/
+/dist/
 /fire-fuse
 /config.json
 

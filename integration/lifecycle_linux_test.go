@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -91,6 +92,7 @@ func TestFirecrackerLifecycle(t *testing.T) {
 		t.Fatalf("read durable running record: %v", err)
 	}
 	assertRunningOwnership(t, h, runtimeSupervisor, persisted)
+	assertGuestTCPReachable(t, h, persisted)
 	if err := runtimeSupervisor.CheckForOrphans([]microvm.Machine{persisted}); err != nil {
 		t.Fatalf("running resources did not match durable ownership: %v", err)
 	}
@@ -117,6 +119,39 @@ func TestFirecrackerLifecycle(t *testing.T) {
 		t.Fatal("Firecracker process completion signal remained open after termination")
 	}
 	assertTerminatedCleanup(t, h, runtimeSupervisor, store, persisted)
+}
+
+func assertGuestTCPReachable(t *testing.T, h harness, machine microvm.Machine) {
+	t.Helper()
+	portValue := os.Getenv(integrationGuestTCPPortEnv)
+	if portValue == "" {
+		t.Logf("guest reachability probe disabled; set %s to require a guest TCP service", integrationGuestTCPPortEnv)
+		return
+	}
+	port, err := strconv.Atoi(portValue)
+	if err != nil || port < 1 || port > 65535 {
+		t.Fatalf("%s must be a TCP port from 1 through 65535, got %q", integrationGuestTCPPortEnv, portValue)
+	}
+	if machine.Network.GuestIP == "" {
+		t.Fatal("running machine has no guest IP for reachability probe")
+	}
+
+	address := net.JoinHostPort(machine.Network.GuestIP, strconv.Itoa(port))
+	deadline := time.Now().Add(time.Duration(h.Config.Timeouts.Startup))
+	var lastErr error
+	for time.Now().Before(deadline) {
+		connection, dialErr := net.DialTimeout("tcp", address, 500*time.Millisecond)
+		if dialErr == nil {
+			if closeErr := connection.Close(); closeErr != nil {
+				t.Fatalf("close guest reachability connection to %s: %v", address, closeErr)
+			}
+			t.Logf("guest TCP service reachable at %s", address)
+			return
+		}
+		lastErr = dialErr
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("guest TCP service %s did not become reachable: %v", address, lastErr)
 }
 
 func assertRunningOwnership(
