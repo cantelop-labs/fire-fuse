@@ -999,12 +999,14 @@ func testConfig() config.Config {
 			MaxConcurrentStarts: 2,
 		},
 		Timeouts: config.TimeoutsConfig{
-			Startup:        config.Duration(30 * time.Second),
-			APISocket:      config.Duration(5 * time.Second),
-			ShutdownGrace:  config.Duration(5 * time.Second),
-			ShutdownForce:  config.Duration(5 * time.Second),
-			Cleanup:        config.Duration(5 * time.Second),
-			ServerShutdown: config.Duration(5 * time.Second),
+			Startup:         config.Duration(30 * time.Second),
+			APISocket:       config.Duration(5 * time.Second),
+			ShutdownGrace:   config.Duration(5 * time.Second),
+			ShutdownForce:   config.Duration(5 * time.Second),
+			Cleanup:         config.Duration(5 * time.Second),
+			HTTPRequestRead: config.Duration(10 * time.Second),
+			HTTPIdle:        config.Duration(30 * time.Second),
+			ServerShutdown:  config.Duration(5 * time.Second),
 		},
 		Profiles: map[string]config.Profile{
 			"ubuntu-24": {

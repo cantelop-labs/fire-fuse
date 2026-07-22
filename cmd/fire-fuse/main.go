@@ -22,6 +22,7 @@ import (
 )
 
 const defaultConfigPath = "/etc/fire-fuse/config.json"
+const httpReadHeaderTimeout = 5 * time.Second
 
 func main() {
 	listenAddress := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
@@ -79,13 +80,13 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	server := &http.Server{
-		Addr: *listenAddress,
-		Handler: httpapi.NewHandlerWithReadinessAndLogger(lifecycle, func() error {
+	server := newHTTPServer(
+		*listenAddress,
+		httpapi.NewHandlerWithReadinessAndLogger(lifecycle, func() error {
 			return preflight.Check(cfg)
 		}, logger),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+		cfg.Timeouts,
+	)
 
 	signalContext, stop := signal.NotifyContext(
 		context.Background(),
@@ -130,6 +131,16 @@ func main() {
 	}
 
 	logger.Info("HTTP server and microVMs stopped")
+}
+
+func newHTTPServer(address string, handler http.Handler, timeouts config.TimeoutsConfig) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		ReadTimeout:       time.Duration(timeouts.HTTPRequestRead),
+		IdleTimeout:       time.Duration(timeouts.HTTPIdle),
+	}
 }
 
 func validateListenAddress(address string) error {

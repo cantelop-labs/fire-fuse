@@ -159,14 +159,15 @@ networks in the configured address pool.
 
 The required `timeouts` object uses duration strings such as `"5s"` and
 declares bounds for the full startup operation, API socket readiness, graceful
-and forced process shutdown, cleanup/rollback work, and HTTP server shutdown.
-All durations must be positive. The startup and API socket bounds are enforced;
-normal termination and restart recovery use the configured graceful and forced
-process shutdown windows; and context-aware firewall and TAP cleanup uses the
-configured cleanup deadline. HTTP draining uses `server_shutdown` independently
-from VM termination, whose outer budget is the sum of the graceful, forced, and
-cleanup windows. If graceful HTTP draining reaches its deadline, fire-fuse
-force-closes the remaining server connections before runtime cleanup.
+and forced process shutdown, cleanup/rollback work, HTTP request reads,
+keep-alive idleness, and HTTP server shutdown. All durations must be positive.
+`http_request_read` bounds reading a request, including its body, while
+`http_idle` bounds an inactive keep-alive connection. No HTTP write deadline is
+set because a synchronous create response can legitimately take the configured
+startup duration. HTTP draining uses `server_shutdown` independently from VM
+termination, whose outer budget is the sum of the graceful, forced, and cleanup
+windows. If graceful HTTP draining reaches its deadline, fire-fuse force-closes
+the remaining server connections before runtime cleanup.
 
 The jailer identity must use a non-root UID and GID. Per-VM jail paths follow
 `RUNTIME_DIR/FIRECRACKER_NAME/VM_ID/root`, with only that VM-specific directory

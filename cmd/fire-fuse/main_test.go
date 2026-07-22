@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -54,6 +55,30 @@ func Example_validateListenAddress() {
 	// Output:
 	// <nil>
 	// IP must be a loopback address
+}
+
+func TestNewHTTPServerUsesConfiguredReadDeadlines(t *testing.T) {
+	handler := http.NewServeMux()
+	server := newHTTPServer("127.0.0.1:8080", handler, config.TimeoutsConfig{
+		HTTPRequestRead: config.Duration(11 * time.Second),
+		HTTPIdle:        config.Duration(37 * time.Second),
+	})
+
+	if server.Addr != "127.0.0.1:8080" || server.Handler != handler {
+		t.Fatalf("server address/handler = %q/%T", server.Addr, server.Handler)
+	}
+	if server.ReadHeaderTimeout != httpReadHeaderTimeout {
+		t.Errorf("ReadHeaderTimeout = %s, want %s", server.ReadHeaderTimeout, httpReadHeaderTimeout)
+	}
+	if server.ReadTimeout != 11*time.Second {
+		t.Errorf("ReadTimeout = %s, want 11s", server.ReadTimeout)
+	}
+	if server.IdleTimeout != 37*time.Second {
+		t.Errorf("IdleTimeout = %s, want 37s", server.IdleTimeout)
+	}
+	if server.WriteTimeout != 0 {
+		t.Errorf("WriteTimeout = %s, want zero for synchronous VM operations", server.WriteTimeout)
+	}
 }
 
 type fakeShutdownServer struct {

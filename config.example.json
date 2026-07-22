@@ -22,6 +22,8 @@
     "shutdown_grace": "5s",
     "shutdown_force": "5s",
     "cleanup": "5s",
+    "http_request_read": "10s",
+    "http_idle": "30s",
     "server_shutdown": "5s"
   },
   "profiles": {

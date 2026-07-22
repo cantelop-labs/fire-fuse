@@ -77,12 +77,14 @@ func (d *Duration) UnmarshalJSON(data []byte) error {
 
 // TimeoutsConfig defines deadlines for bounded host-side operations.
 type TimeoutsConfig struct {
-	Startup        Duration `json:"startup"`
-	APISocket      Duration `json:"api_socket"`
-	ShutdownGrace  Duration `json:"shutdown_grace"`
-	ShutdownForce  Duration `json:"shutdown_force"`
-	Cleanup        Duration `json:"cleanup"`
-	ServerShutdown Duration `json:"server_shutdown"`
+	Startup         Duration `json:"startup"`
+	APISocket       Duration `json:"api_socket"`
+	ShutdownGrace   Duration `json:"shutdown_grace"`
+	ShutdownForce   Duration `json:"shutdown_force"`
+	Cleanup         Duration `json:"cleanup"`
+	HTTPRequestRead Duration `json:"http_request_read"`
+	HTTPIdle        Duration `json:"http_idle"`
+	ServerShutdown  Duration `json:"server_shutdown"`
 }
 
 // Profile selects the immutable boot artifacts for one class of microVM.
@@ -208,6 +210,8 @@ func validateTimeouts(timeouts TimeoutsConfig) error {
 		{name: "timeouts.shutdown_grace", value: timeouts.ShutdownGrace},
 		{name: "timeouts.shutdown_force", value: timeouts.ShutdownForce},
 		{name: "timeouts.cleanup", value: timeouts.Cleanup},
+		{name: "timeouts.http_request_read", value: timeouts.HTTPRequestRead},
+		{name: "timeouts.http_idle", value: timeouts.HTTPIdle},
 		{name: "timeouts.server_shutdown", value: timeouts.ServerShutdown},
 	}
 	for _, field := range fields {

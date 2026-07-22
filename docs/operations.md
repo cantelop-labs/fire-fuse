@@ -120,6 +120,10 @@ Important checks include:
 - VM, total-vCPU, total-memory, and concurrent-start limits reflect real host
   capacity.
 - All timeout values are positive duration strings such as `"5s"`.
+- `timeouts.http_request_read` bounds headers and request bodies;
+  `timeouts.http_idle` bounds inactive keep-alive connections. HTTP writes are
+  intentionally governed by lifecycle deadlines instead of a shorter generic
+  server deadline.
 - Profile names and boot-artifact paths are operator-controlled.
 - Profile `boot_args` do not contain `ip=`; fire-fuse owns that argument.
 

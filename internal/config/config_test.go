@@ -35,6 +35,8 @@ func TestLoad(t *testing.T) {
     "shutdown_grace": "5s",
     "shutdown_force": "5s",
     "cleanup": "5s",
+    "http_request_read": "10s",
+    "http_idle": "30s",
     "server_shutdown": "5s"
   },
   "profiles": {
@@ -199,6 +201,8 @@ func TestValidate(t *testing.T) {
 		{name: "missing shutdown grace timeout", change: func(c *Config) { c.Timeouts.ShutdownGrace = 0 }},
 		{name: "missing shutdown force timeout", change: func(c *Config) { c.Timeouts.ShutdownForce = 0 }},
 		{name: "missing cleanup timeout", change: func(c *Config) { c.Timeouts.Cleanup = 0 }},
+		{name: "missing HTTP request read timeout", change: func(c *Config) { c.Timeouts.HTTPRequestRead = 0 }},
+		{name: "missing HTTP idle timeout", change: func(c *Config) { c.Timeouts.HTTPIdle = 0 }},
 		{name: "missing server shutdown timeout", change: func(c *Config) { c.Timeouts.ServerShutdown = 0 }},
 		{name: "no profiles", change: func(c *Config) { c.Profiles = nil }},
 		{name: "unsafe profile name", change: func(c *Config) {
@@ -266,12 +270,14 @@ func validConfig() Config {
 			MaxConcurrentStarts: 2,
 		},
 		Timeouts: TimeoutsConfig{
-			Startup:        Duration(30 * time.Second),
-			APISocket:      Duration(5 * time.Second),
-			ShutdownGrace:  Duration(5 * time.Second),
-			ShutdownForce:  Duration(5 * time.Second),
-			Cleanup:        Duration(5 * time.Second),
-			ServerShutdown: Duration(5 * time.Second),
+			Startup:         Duration(30 * time.Second),
+			APISocket:       Duration(5 * time.Second),
+			ShutdownGrace:   Duration(5 * time.Second),
+			ShutdownForce:   Duration(5 * time.Second),
+			Cleanup:         Duration(5 * time.Second),
+			HTTPRequestRead: Duration(10 * time.Second),
+			HTTPIdle:        Duration(30 * time.Second),
+			ServerShutdown:  Duration(5 * time.Second),
 		},
 		Profiles: map[string]Profile{
 			"ubuntu-24": validProfile(),
