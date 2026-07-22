@@ -88,7 +88,7 @@ jailer_gid="$(id -g fire-fuse-jailer)"
 [[ "${jailer_uid}" -gt 0 && "${jailer_gid}" -gt 0 ]] || fail 'jailer identity must be non-root'
 
 install -d -m 0750 /etc/fire-fuse
-install -d -m 0750 /usr/local/lib/fire-fuse
+install -d -m 0755 /usr/local/lib/fire-fuse
 install -d -m 0750 /var/lib/fire-fuse/images
 install -d -m 0750 /var/lib/fire-fuse/runtime
 install -d -m 0750 /var/lib/fire-fuse/state
