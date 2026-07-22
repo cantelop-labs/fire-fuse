@@ -861,6 +861,77 @@ func TestNewValidatesConfiguration(t *testing.T) {
 	}
 }
 
+func TestLauncherConfigUsesConfiguredAPISocketTimeout(t *testing.T) {
+	cfg := testConfig()
+	cfg.Timeouts.APISocket = config.Duration(17 * time.Second)
+
+	launcher := newLauncherConfig(cfg, io.Discard)
+	if launcher.SocketTimeout != 17*time.Second {
+		t.Errorf("SocketTimeout = %s, want 17s", launcher.SocketTimeout)
+	}
+}
+
+func TestSupervisorStartDeadlineCause(t *testing.T) {
+	tests := []struct {
+		name               string
+		startupTimeout     time.Duration
+		newContext         func() context.Context
+		wantCause          error
+		wantStartupTimeout bool
+	}{
+		{
+			name:               "configured startup timeout",
+			startupTimeout:     time.Nanosecond,
+			newContext:         context.Background,
+			wantCause:          context.DeadlineExceeded,
+			wantStartupTimeout: true,
+		},
+		{
+			name:           "caller cancellation",
+			startupTimeout: time.Hour,
+			newContext: func() context.Context {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx
+			},
+			wantCause: context.Canceled,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Timeouts.Startup = config.Duration(test.startupTimeout)
+			var cleaned int
+			supervisor := newSupervisor(cfg, dependencies{
+				newLayout: firecracker.NewJailLayout,
+				prepare: func(firecracker.JailLayout, string, string, int, int) error {
+					return nil
+				},
+				cleanup: func(firecracker.JailLayout) error {
+					cleaned++
+					return nil
+				},
+				launch: func(ctx context.Context, _ firecracker.JailLayout) (managedProcess, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+			})
+
+			_, err := supervisor.Start(test.newContext(), testMachine(), discardRuntimeCheckpoint)
+			if !errors.Is(err, test.wantCause) {
+				t.Errorf("Start() error = %v, want cause %v", err, test.wantCause)
+			}
+			if got := errors.Is(err, ErrStartupTimeout); got != test.wantStartupTimeout {
+				t.Errorf("Start() ErrStartupTimeout = %v, want %v; error = %v", got, test.wantStartupTimeout, err)
+			}
+			if cleaned != 1 {
+				t.Errorf("cleanup calls = %d, want 1", cleaned)
+			}
+		})
+	}
+}
+
 func testConfig() config.Config {
 	return config.Config{
 		FirecrackerBin: "/usr/bin/firecracker",

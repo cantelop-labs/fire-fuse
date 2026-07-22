@@ -24,13 +24,13 @@ import (
 )
 
 const (
-	defaultSocketTimeout = 5 * time.Second
-	rollbackStopTimeout  = 5 * time.Second
-	guestInterfaceID     = "eth0"
+	rollbackStopTimeout = 5 * time.Second
+	guestInterfaceID    = "eth0"
 )
 
 var (
 	ErrProcessExitedDuringStart = errors.New("Firecracker process exited during startup")
+	ErrStartupTimeout           = errors.New("microVM startup timed out")
 	ErrOrphanedResources        = errors.New("orphaned fire-fuse resources detected")
 )
 
@@ -105,14 +105,7 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	launcher, err := firecracker.NewLauncher(firecracker.LauncherConfig{
-		JailerBin:      cfg.JailerBin,
-		FirecrackerBin: cfg.FirecrackerBin,
-		UID:            cfg.JailerUID,
-		GID:            cfg.JailerGID,
-		SocketTimeout:  defaultSocketTimeout,
-		Output:         output,
-	})
+	launcher, err := firecracker.NewLauncher(newLauncherConfig(cfg, output))
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +152,17 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 			removeForwarding: forwardingManager.Remove,
 		},
 	}), nil
+}
+
+func newLauncherConfig(cfg config.Config, output io.Writer) firecracker.LauncherConfig {
+	return firecracker.LauncherConfig{
+		JailerBin:      cfg.JailerBin,
+		FirecrackerBin: cfg.FirecrackerBin,
+		UID:            cfg.JailerUID,
+		GID:            cfg.JailerGID,
+		SocketTimeout:  time.Duration(cfg.Timeouts.APISocket),
+		Output:         output,
+	}
 }
 
 func newSupervisorWithDependencies(cfg config.Config, deps dependencies) *Supervisor {
@@ -366,6 +370,25 @@ func recoveredNetworkAllocation(
 
 // Start prepares, launches, configures, and registers one Firecracker microVM.
 func (s *Supervisor) Start(
+	ctx context.Context,
+	machine microvm.Machine,
+	checkpoint microvm.RuntimeCheckpoint,
+) (microvm.RuntimeInfo, error) {
+	startupCtx, cancel := context.WithTimeoutCause(
+		ctx,
+		time.Duration(s.config.Timeouts.Startup),
+		ErrStartupTimeout,
+	)
+	defer cancel()
+
+	runtime, err := s.start(startupCtx, machine, checkpoint)
+	if err != nil && errors.Is(context.Cause(startupCtx), ErrStartupTimeout) {
+		return runtime, errors.Join(ErrStartupTimeout, err)
+	}
+	return runtime, err
+}
+
+func (s *Supervisor) start(
 	ctx context.Context,
 	machine microvm.Machine,
 	checkpoint microvm.RuntimeCheckpoint,
