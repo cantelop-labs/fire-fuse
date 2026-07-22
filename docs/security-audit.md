@@ -1,16 +1,18 @@
 # Security and ownership audit
 
 The original audit covered fire-fuse commit `463d32c`. A source-level follow-up
-at commit `cc582b6` rechecked every finding after remediation. Both reviews
-cover the trust boundaries relevant to running the service as root on one Linux
-host: API exposure, configuration and path handling, lifecycle persistence,
-PID reuse, jail and network ownership, recovery cleanup, logging, and the
-packaged systemd unit.
+at commit `cc582b6` rechecked every finding after remediation. A target-host
+qualification through commit `1e7d78d` then exercised the packaged service and
+real Firecracker lifecycle. These reviews cover the trust boundaries relevant
+to running the service as root on one Linux host: API exposure, configuration
+and path handling, lifecycle persistence, PID reuse, jail and network
+ownership, recovery cleanup, logging, and the packaged systemd unit.
 
-The reviews were source-based. At the follow-up commit, the full unit suite,
-race suite, vet, Linux AMD64 cross-build, and Linux-only integration-test
-cross-compilation passed. The systemd unit and real Firecracker lifecycle have
-not yet been exercised on the target Linux/KVM host.
+At the source follow-up commit, the full unit suite, race suite, vet, Linux
+AMD64 cross-build, and Linux-only integration-test cross-compilation passed.
+The target-host run subsequently passed the real KVM suite, packaged systemd
+lifecycle, forced orchestrator crash recovery, normal shutdown, and resource
+residue checks described below.
 
 ## Result
 
@@ -18,12 +20,10 @@ No critical remote vulnerability was found. The loopback-only API, strict
 lifecycle records, pidfd-based recovery, and fail-closed orphan detection form a
 sound minimal design.
 
-All actionable source-level findings are resolved for the initial single-host
-scope, and the follow-up found no new critical, high, or medium source finding.
-FFSA-004 remains an explicitly accepted minimal-orchestrator constraint rather
-than an untracked defect. FFSA-005 is still open because it requires execution
-on the supported Linux/systemd/KVM host; source inspection or cross-compilation
-cannot close that evidence gap.
+All actionable findings are resolved for the initial single-host scope, and the
+follow-up found no new critical, high, or medium source finding. FFSA-004
+remains an explicitly accepted minimal-orchestrator constraint rather than an
+untracked defect. The target-host run closes FFSA-005.
 
 ## Findings
 
@@ -135,15 +135,17 @@ service becomes multi-tenant.
 
 **Severity:** verification gap
 
-**Status:** open; requires the target-host acceptance run below
+**Status:** resolved by the target-host acceptance run through `1e7d78d`
 
 The unit intentionally retains real root, namespace operations, writable cgroup
-access, and the capabilities needed by the jailer and network setup. Its device
-policy, address-family restriction, filesystem protections, and
-`NoNewPrivileges` setting have not yet been validated by booting and terminating
-a real guest under systemd, then restarting during partial lifecycle states.
+access, and the capabilities needed by the jailer and network setup. The
+target-host run validated its device policy, address-family restriction,
+filesystem protections, lifecycle behavior, and restart recovery with real
+guests. `NoNewPrivileges=yes` was proven incompatible with jailer's final
+UID/GID-transitioned exec and is now explicitly disabled with compensating
+trusted-path and sandbox controls documented in `docs/systemd.md`.
 
-**Required verification:** on the supported Linux distribution, run
+**Verification performed:** on the supported Linux distribution, run
 `systemd-analyze verify`, inspect `systemd-analyze security`, and exercise real
 boot, terminate, forced shutdown, and restart recovery through the installed
 unit. Treat a directive that blocks a required jailer operation as a test
@@ -235,6 +237,48 @@ governed by the configured VM startup deadline rather than an unrelated shorter
 server deadline. Configuration and server-construction tests verify these
 properties.
 
+### FFSA-005
+
+The qualification ran on a Hetzner AX42-1 dedicated host with AMD-V and the
+following software:
+
+- Ubuntu 24.04;
+- Linux `6.8.0-134-generic`;
+- systemd `255.4-1ubuntu8.16`;
+- Firecracker `v1.15.1`; and
+- jailer `v1.15.1`.
+
+`systemd-analyze verify` reported no unit errors. The final
+`systemd-analyze security` result was `6.9 MEDIUM`; the score remains an
+informational exposure inventory because the service deliberately retains the
+root operations required by jailer, TAP, iptables, and cgroup management.
+
+The real KVM suite passed prerequisite, lifecycle, guest SSH reachability,
+Firecracker-process crash, and orchestrator restart-recovery tests. Normal API
+creation returned a durable `running` VM, guest TCP port 22 became reachable,
+and API termination returned `terminated` with no Firecracker process left.
+
+With another VM running, `systemctl kill --kill-whom=main --signal=SIGKILL
+fire-fuse.service` killed only the orchestrator main process. systemd restarted
+the service with a new PID; startup recovery transitioned the interrupted VM to
+`terminated` and cleared its runtime ownership before `/readyz` returned. The
+post-recovery inventory found zero Firecracker processes, tagged TAP devices,
+tagged firewall rules, and runtime manifests. A final normal stop returned a
+successful unit result with the same zero-residue inventory and no permission,
+cleanup, or sandbox denial in the stop-window journal. The service was then
+started again and returned ready.
+
+The qualification exposed and remediated four packaging/harness mismatches:
+
+- the integration socket hierarchy needed a shorter path on an executable
+  trusted mount (`b2bd66b`, `8f403dd`);
+- the jailer UID needed traversal access to the root-owned binary directory
+  (`965217b`);
+- the closed device policy needed `mknod` access for KVM, TUN, and userfaultfd
+  (`7c0b979`, `8fcd3dd`); and
+- jailer's final privilege transition required `NoNewPrivileges=no`
+  (`1e7d78d`).
+
 ## Target-host acceptance checklist
 
 Run this checklist on the supported Linux host with KVM, systemd, Firecracker,
@@ -265,6 +309,7 @@ kernel, systemd, Firecracker, and jailer versions with the results.
    jailer setup, KVM/TUN access, cgroups, TAP setup, iptables, shutdown, or
    recovery.
 
-FFSA-005 is closed only after this checklist passes on the actual deployment
-target. If a hardening directive blocks a required operation, adjust the
-narrowest directive and repeat the complete lifecycle and restart checks.
+FFSA-005 was closed after this checklist passed on the actual deployment
+target. Hardening directives that blocked required jailer operations were
+adjusted narrowly, documented, and followed by complete lifecycle and restart
+checks.
