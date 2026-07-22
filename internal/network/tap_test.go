@@ -148,6 +148,12 @@ func TestTAPManagerCreateAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
+	manager.readAlias = func(gotName string) (string, error) {
+		if gotName != name {
+			t.Errorf("read alias name = %q, want %q", gotName, name)
+		}
+		return "fire-fuse:vm-test", nil
+	}
 	if err := manager.Delete(context.Background(), "vm-test"); err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
@@ -271,11 +277,61 @@ func TestTAPManagerRollbackSurvivesRequestCancellation(t *testing.T) {
 }
 
 func TestTAPManagerDeleteIsIdempotent(t *testing.T) {
+	runner := &scriptedRunner{}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+	manager.readAlias = func(string) (string, error) { return "", os.ErrNotExist }
+
+	if err := manager.Delete(context.Background(), "vm-test"); err != nil {
+		t.Fatalf("Delete() error = %v, want nil", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Errorf("commands = %#v, want none", runner.calls)
+	}
+}
+
+func TestTAPManagerDeleteRejectsMismatchedOwnership(t *testing.T) {
+	runner := &scriptedRunner{}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+	manager.readAlias = func(string) (string, error) { return "someone-else:vm-test", nil }
+
+	if err := manager.Delete(context.Background(), "vm-test"); !errors.Is(err, ErrInvalidTAPOwnership) {
+		t.Fatalf("Delete() error = %v, want ErrInvalidTAPOwnership", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Errorf("commands = %#v, want none", runner.calls)
+	}
+}
+
+func TestTAPManagerDeleteReportsAliasReadFailure(t *testing.T) {
+	wantErr := errors.New("alias read failed")
+	runner := &scriptedRunner{}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+	manager.readAlias = func(string) (string, error) { return "", wantErr }
+
+	if err := manager.Delete(context.Background(), "vm-test"); !errors.Is(err, wantErr) {
+		t.Fatalf("Delete() error = %v, want alias read failure", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Errorf("commands = %#v, want none", runner.calls)
+	}
+}
+
+func TestTAPManagerDeleteToleratesDisappearanceAfterOwnershipCheck(t *testing.T) {
 	runner := &scriptedRunner{errors: []error{ErrTAPNotFound}}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
 	}
+	manager.readAlias = func(string) (string, error) { return "fire-fuse:vm-test", nil }
 
 	if err := manager.Delete(context.Background(), "vm-test"); err != nil {
 		t.Fatalf("Delete() error = %v, want nil", err)

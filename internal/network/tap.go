@@ -39,11 +39,13 @@ var (
 )
 
 type commandRunner func(context.Context, string, ...string) error
+type tapAliasReader func(string) (string, error)
 
 // TAPManager creates and removes Linux TAP devices using iproute2.
 type TAPManager struct {
-	ipBin string
-	run   commandRunner
+	ipBin     string
+	run       commandRunner
+	readAlias tapAliasReader
 }
 
 // NewTAPManager constructs a production TAP manager.
@@ -58,7 +60,7 @@ func newTAPManager(ipBin string, run commandRunner) (*TAPManager, error) {
 	if run == nil {
 		return nil, fmt.Errorf("%w: command runner is required", ErrInvalidTAPConfig)
 	}
-	return &TAPManager{ipBin: ipBin, run: run}, nil
+	return &TAPManager{ipBin: ipBin, run: run, readAlias: ReadTAPAlias}, nil
 }
 
 // TAPName derives a stable Linux interface name without embedding caller text.
@@ -157,12 +159,39 @@ func (m *TAPManager) Create(
 	return name, nil
 }
 
-// Delete removes the TAP derived from a VM ID. Missing devices are successful.
+// Delete removes the TAP derived from a VM ID only after its alias proves that
+// fire-fuse owns it. Missing devices are successful.
 func (m *TAPManager) Delete(ctx context.Context, vmID string) error {
 	name, err := TAPName(vmID)
 	if err != nil {
 		return err
 	}
+	expectedAlias, err := TAPAlias(vmID)
+	if err != nil {
+		return err
+	}
+	alias, err := m.readAlias(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read TAP %s ownership before deletion: %w", name, err)
+	}
+	if alias != expectedAlias || ValidateTAPOwnership(name, alias) != nil {
+		return fmt.Errorf(
+			"%w: TAP %s alias %q does not match %q",
+			ErrInvalidTAPOwnership,
+			name,
+			alias,
+			expectedAlias,
+		)
+	}
+	return m.deleteByName(ctx, name)
+}
+
+// deleteByName is intentionally unverified so creation rollback can remove a
+// device when installing its ownership alias was the operation that failed.
+func (m *TAPManager) deleteByName(ctx context.Context, name string) error {
 	if err := m.run(ctx, m.ipBin, "link", "delete", "dev", name); err != nil {
 		if errors.Is(err, ErrTAPNotFound) {
 			return nil
@@ -213,7 +242,11 @@ func validateHostAddress(address netip.Prefix) error {
 func (m *TAPManager) rollbackCreate(ctx context.Context, vmID string, cause error) error {
 	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tapRollbackTimeout)
 	defer cancel()
-	return errors.Join(cause, wrapCleanupError(m.Delete(rollbackCtx, vmID)))
+	name, err := TAPName(vmID)
+	if err != nil {
+		return errors.Join(cause, wrapCleanupError(err))
+	}
+	return errors.Join(cause, wrapCleanupError(m.deleteByName(rollbackCtx, name)))
 }
 
 func wrapCleanupError(err error) error {
