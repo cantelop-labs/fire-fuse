@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,7 +18,15 @@ const (
 var (
 	ErrInvalidForwardingConfig = errors.New("invalid forwarding manager configuration")
 	ErrFirewallRuleNotFound    = errors.New("firewall rule not found")
+	iptablesCommentPattern     = regexp.MustCompile(`(^|[[:space:]])--comment[[:space:]]+("([^"]*)"|'([^']*)'|([^[:space:]]+))`)
 )
+
+// OwnedFirewallRule identifies a rule carrying a fire-fuse ownership comment.
+type OwnedFirewallRule struct {
+	Table   string
+	Chain   string
+	Comment string
+}
 
 type firewallRule struct {
 	table string
@@ -29,6 +38,7 @@ type firewallRule struct {
 type ForwardingManager struct {
 	iptablesBin string
 	run         commandRunner
+	list        func(context.Context, string, ...string) (string, error)
 }
 
 // NewForwardingManager constructs a production iptables forwarding manager.
@@ -43,7 +53,38 @@ func newForwardingManager(iptablesBin string, run commandRunner) (*ForwardingMan
 	if run == nil {
 		return nil, fmt.Errorf("%w: command runner is required", ErrInvalidForwardingConfig)
 	}
-	return &ForwardingManager{iptablesBin: iptablesBin, run: run}, nil
+	return &ForwardingManager{iptablesBin: iptablesBin, run: run, list: runCommandOutput}, nil
+}
+
+// ListOwnedRules inventories fire-fuse-tagged rules without mutating them.
+func (m *ForwardingManager) ListOwnedRules(ctx context.Context) ([]OwnedFirewallRule, error) {
+	chains := []struct {
+		table string
+		chain string
+	}{
+		{table: "filter", chain: "FORWARD"},
+		{table: "nat", chain: "POSTROUTING"},
+	}
+
+	var owned []OwnedFirewallRule
+	for _, chain := range chains {
+		output, err := m.list(ctx, m.iptablesBin, "--wait", "5", "-t", chain.table, "-S", chain.chain)
+		if err != nil {
+			return nil, fmt.Errorf("list %s/%s firewall rules: %w", chain.table, chain.chain, err)
+		}
+		for _, line := range strings.Split(output, "\n") {
+			comment, exists := parseIPTablesComment(line)
+			if !exists || !strings.HasPrefix(comment, firewallCommentPrefix) {
+				continue
+			}
+			owned = append(owned, OwnedFirewallRule{
+				Table:   chain.table,
+				Chain:   chain.chain,
+				Comment: comment,
+			})
+		}
+	}
+	return owned, nil
 }
 
 // Apply allows one guest to initiate forwarded connections and masquerades its source address.
@@ -114,6 +155,24 @@ func forwardingRules(tapName string, allocation Allocation) ([]firewallRule, err
 
 func firewallOwnershipComment(tapName string) string {
 	return firewallCommentPrefix + tapName
+}
+
+// FirewallOwnershipComment returns the exact comment used for one managed TAP.
+func FirewallOwnershipComment(tapName string) string {
+	return firewallOwnershipComment(tapName)
+}
+
+func parseIPTablesComment(line string) (string, bool) {
+	match := iptablesCommentPattern.FindStringSubmatch(line)
+	if match == nil {
+		return "", false
+	}
+	for _, index := range []int{3, 4, 5} {
+		if match[index] != "" {
+			return match[index], true
+		}
+	}
+	return "", true
 }
 
 func appendRuleArgs(prefix []string, args ...string) []string {

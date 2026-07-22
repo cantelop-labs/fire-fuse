@@ -34,6 +34,64 @@ func TestForwardingManagerApplyAndRemove(t *testing.T) {
 	}
 }
 
+func TestForwardingManagerListsOnlyOwnedRules(t *testing.T) {
+	manager, err := newForwardingManager("/usr/sbin/iptables", (&scriptedRunner{}).run)
+	if err != nil {
+		t.Fatalf("newForwardingManager() error = %v", err)
+	}
+	var calls int
+	manager.list = func(_ context.Context, name string, args ...string) (string, error) {
+		calls++
+		if name != "/usr/sbin/iptables" {
+			t.Errorf("binary = %q, want /usr/sbin/iptables", name)
+		}
+		switch calls {
+		case 1:
+			wantArgs := []string{"--wait", "5", "-t", "filter", "-S", "FORWARD"}
+			if !reflect.DeepEqual(args, wantArgs) {
+				t.Errorf("filter args = %v, want %v", args, wantArgs)
+			}
+			return `-A FORWARD -m comment --comment "fire-fuse:ff0123456789abc" -j ACCEPT
+-A FORWARD -m comment --comment unrelated -j ACCEPT`, nil
+		case 2:
+			wantArgs := []string{"--wait", "5", "-t", "nat", "-S", "POSTROUTING"}
+			if !reflect.DeepEqual(args, wantArgs) {
+				t.Errorf("NAT args = %v, want %v", args, wantArgs)
+			}
+			return `-A POSTROUTING -m comment --comment fire-fuse:ffabcdef0123456 -j MASQUERADE`, nil
+		default:
+			t.Fatalf("unexpected list call %d with args %v", calls, args)
+			return "", nil
+		}
+	}
+
+	rules, err := manager.ListOwnedRules(context.Background())
+	if err != nil {
+		t.Fatalf("ListOwnedRules() error = %v", err)
+	}
+	want := []OwnedFirewallRule{
+		{Table: "filter", Chain: "FORWARD", Comment: "fire-fuse:ff0123456789abc"},
+		{Table: "nat", Chain: "POSTROUTING", Comment: "fire-fuse:ffabcdef0123456"},
+	}
+	if !reflect.DeepEqual(rules, want) {
+		t.Errorf("rules = %#v, want %#v", rules, want)
+	}
+}
+
+func TestForwardingManagerReportsInventoryFailure(t *testing.T) {
+	wantErr := errors.New("inventory failed")
+	manager, err := newForwardingManager("/usr/sbin/iptables", (&scriptedRunner{}).run)
+	if err != nil {
+		t.Fatalf("newForwardingManager() error = %v", err)
+	}
+	manager.list = func(context.Context, string, ...string) (string, error) {
+		return "", wantErr
+	}
+	if _, err := manager.ListOwnedRules(context.Background()); !errors.Is(err, wantErr) {
+		t.Fatalf("ListOwnedRules() error = %v, want inventory failure", err)
+	}
+}
+
 func TestForwardingManagerRollsBackPartialApply(t *testing.T) {
 	wantErr := errors.New("rule rejected")
 	runner := &scriptedRunner{errors: []error{nil, wantErr, nil}}

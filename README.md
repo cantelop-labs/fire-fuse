@@ -169,8 +169,9 @@ released firewall, TAP, address, and jail resource in SQLite; any incomplete
 recovery prevents the HTTP listener from opening. Jail and socket paths remain
 derived from trusted host configuration rather than persisted as authoritative
 paths. Startup also inventories the reserved jail directory and deterministic
-TAP namespace. Unowned resources are reported and block startup, but are not
-automatically deleted.
+TAP namespace, plus tagged rules in the `FORWARD` and `POSTROUTING` chains.
+Unowned resources are reported and block startup, but are not automatically
+deleted.
 An interrupted `starting` record with no recorded host-resource ownership is
 marked `failed` with the stable `runtime_start_failed` reason, so it cannot
 remain permanently queued or consume admission capacity after restart.

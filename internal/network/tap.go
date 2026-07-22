@@ -127,6 +127,14 @@ func (m *TAPManager) Delete(ctx context.Context, vmID string) error {
 }
 
 func runCommand(ctx context.Context, name string, args ...string) error {
+	_, err := runCommandOutput(ctx, name, args...)
+	if err != nil && (strings.Contains(err.Error(), "Cannot find device") || strings.Contains(err.Error(), "does not exist")) {
+		return errors.Join(ErrTAPNotFound, err)
+	}
+	return err
+}
+
+func runCommandOutput(ctx context.Context, name string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, name, args...)
 	command.Env = append(os.Environ(), "LC_ALL=C")
 	var output bytes.Buffer
@@ -138,12 +146,9 @@ func runCommand(ctx context.Context, name string, args ...string) error {
 		if detail != "" {
 			wrapped = fmt.Errorf("%w: %s", wrapped, detail)
 		}
-		if strings.Contains(detail, "Cannot find device") || strings.Contains(detail, "does not exist") {
-			return errors.Join(ErrTAPNotFound, wrapped)
-		}
-		return wrapped
+		return detail, wrapped
 	}
-	return nil
+	return strings.TrimSpace(output.String()), nil
 }
 
 func validateHostAddress(address netip.Prefix) error {

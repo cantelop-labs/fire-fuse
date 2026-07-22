@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -34,14 +35,21 @@ func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 		listInterfaces: func() ([]net.Interface, error) {
 			return []net.Interface{{Name: "eth0"}, {Name: knownTAP}, {Name: orphanTAP}}, nil
 		},
+		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) {
+			return []network.OwnedFirewallRule{
+				{Table: "filter", Chain: "FORWARD", Comment: network.FirewallOwnershipComment(knownTAP)},
+				{Table: "nat", Chain: "POSTROUTING", Comment: network.FirewallOwnershipComment(orphanTAP)},
+			}, nil
+		},
 	})
 	machine := testMachine()
 	machine.ID = "vm-known"
 	machine.Runtime = microvm.RuntimeOwnership{
-		JailPrepared:     true,
-		AddressAllocated: true,
-		TAPCreated:       true,
-		TAPName:          knownTAP,
+		JailPrepared:      true,
+		AddressAllocated:  true,
+		TAPCreated:        true,
+		ForwardingApplied: true,
+		TAPName:           knownTAP,
 		Network: microvm.NetworkAssignment{
 			GuestIP:   "172.16.0.2",
 			GatewayIP: "172.16.0.1",
@@ -55,11 +63,16 @@ func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 		t.Fatalf("CheckForOrphans() error = %v, want ErrOrphanedResources", err)
 	}
 	orphanJail := filepath.Join(jailRoot, "vm-orphan")
-	if !strings.Contains(err.Error(), orphanJail) || !strings.Contains(err.Error(), orphanTAP) {
-		t.Errorf("CheckForOrphans() error = %v, want orphan jail and TAP", err)
+	if !strings.Contains(err.Error(), orphanJail) ||
+		!strings.Contains(err.Error(), orphanTAP) ||
+		!strings.Contains(err.Error(), network.FirewallOwnershipComment(orphanTAP)) {
+		t.Errorf("CheckForOrphans() error = %v, want orphan jail, TAP, and firewall rule", err)
 	}
 	if strings.Contains(err.Error(), filepath.Join(jailRoot, "vm-known")) {
 		t.Errorf("CheckForOrphans() reported owned jail: %v", err)
+	}
+	if strings.Contains(err.Error(), network.FirewallOwnershipComment(knownTAP)) {
+		t.Errorf("CheckForOrphans() reported owned firewall rule: %v", err)
 	}
 }
 
@@ -71,10 +84,26 @@ func TestSupervisorOrphanInventoryAllowsCleanHost(t *testing.T) {
 		listInterfaces: func() ([]net.Interface, error) {
 			return []net.Interface{{Name: "lo"}, {Name: "eth0"}}, nil
 		},
+		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) { return nil, nil },
 	})
 
 	if err := supervisor.CheckForOrphans(nil); err != nil {
 		t.Fatalf("CheckForOrphans() error = %v", err)
+	}
+}
+
+func TestSupervisorOrphanInventoryReportsFirewallFailure(t *testing.T) {
+	wantErr := errors.New("firewall inventory failed")
+	supervisor := newSupervisor(testConfig(), dependencies{
+		readJailRoot:   func(string) ([]os.DirEntry, error) { return nil, os.ErrNotExist },
+		listInterfaces: func() ([]net.Interface, error) { return nil, nil },
+		listFirewall: func(context.Context) ([]network.OwnedFirewallRule, error) {
+			return nil, wantErr
+		},
+	})
+
+	if err := supervisor.CheckForOrphans(nil); !errors.Is(err, wantErr) {
+		t.Fatalf("CheckForOrphans() error = %v, want firewall inventory error", err)
 	}
 }
 
