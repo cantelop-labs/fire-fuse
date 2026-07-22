@@ -47,8 +47,8 @@ ProtectControlGroups=no
 Delegate=yes
 
 DevicePolicy=closed
-DeviceAllow=/dev/kvm rw
-DeviceAllow=/dev/net/tun rw
+DeviceAllow=/dev/kvm rwm
+DeviceAllow=/dev/net/tun rwm
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 ProtectSystem=strict
