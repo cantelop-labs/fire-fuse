@@ -3,11 +3,58 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stepandel/fire-fuse/internal/config"
 )
+
+func TestValidateListenAddressAcceptsLoopbackIPs(t *testing.T) {
+	for _, address := range []string{
+		"127.0.0.1:8080",
+		"127.255.255.254:1",
+		"[::1]:8080",
+		"[::ffff:127.0.0.1]:8080",
+	} {
+		t.Run(address, func(t *testing.T) {
+			if err := validateListenAddress(address); err != nil {
+				t.Errorf("validateListenAddress(%q) error = %v", address, err)
+			}
+		})
+	}
+}
+
+func TestValidateListenAddressRejectsRemoteOrAmbiguousEndpoints(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+	}{
+		{name: "IPv4 wildcard", address: "0.0.0.0:8080"},
+		{name: "IPv6 wildcard", address: "[::]:8080"},
+		{name: "private interface", address: "192.168.1.10:8080"},
+		{name: "hostname", address: "localhost:8080"},
+		{name: "missing host", address: ":8080"},
+		{name: "missing port", address: "127.0.0.1"},
+		{name: "zero port", address: "127.0.0.1:0"},
+		{name: "service port", address: "127.0.0.1:http"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := validateListenAddress(test.address); err == nil {
+				t.Errorf("validateListenAddress(%q) succeeded, want error", test.address)
+			}
+		})
+	}
+}
+
+func Example_validateListenAddress() {
+	fmt.Println(validateListenAddress("127.0.0.1:8080"))
+	fmt.Println(validateListenAddress("0.0.0.0:8080"))
+	// Output:
+	// <nil>
+	// IP must be a loopback address
+}
 
 type fakeShutdownServer struct {
 	shutdown func(context.Context) error

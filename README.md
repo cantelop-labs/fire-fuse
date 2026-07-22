@@ -52,8 +52,11 @@ A process-crash test kills Firecracker through a Linux pidfd, verifies that the
 background watcher durably records `failed/runtime_exited`, and then checks that
 terminating the failed record releases all remaining ownership.
 
-The server listens on `127.0.0.1:8080` by default. Its first endpoint reports
-whether the HTTP process is alive:
+The server listens on `127.0.0.1:8080` by default. Because the API does not have
+authentication, `-listen` accepts only a numeric IPv4 or IPv6 loopback address
+with a nonzero port. Hostnames, wildcard addresses, and non-loopback interfaces
+are rejected before fire-fuse acquires host resources. Its first endpoint
+reports whether the HTTP process is alive:
 
 ```sh
 curl http://127.0.0.1:8080/healthz
@@ -178,9 +181,10 @@ commands now cover machine resources, boot source, a writable root drive, an
 optional network interface, and `InstanceStart`. When supplied, the interface is
 attached to an existing host TAP device immediately before the VM is started.
 
-Pass `-listen` to use a different address. Sending `SIGINT` or `SIGTERM` stops
-accepting HTTP work, then concurrently terminates every tracked microVM. HTTP
-draining and runtime cleanup share a five-second deadline.
+Pass `-listen` to use a different loopback address or port. Sending `SIGINT` or
+`SIGTERM` stops accepting HTTP work, then concurrently terminates every tracked
+microVM. HTTP draining and runtime cleanup use independently configured
+deadlines.
 
 The networking package now defines a tested TAP lifecycle boundary. It derives
 15-byte-safe interface names from VM IDs, assigns the configured jail identity,

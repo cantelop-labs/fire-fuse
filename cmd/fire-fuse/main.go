@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -25,6 +27,10 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := validateListenAddress(*listenAddress); err != nil {
+		logger.Error("invalid HTTP listen address", "address", *listenAddress, "error", err)
+		os.Exit(1)
+	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		logger.Error("could not load configuration", "path", *configPath, "error", err)
@@ -122,6 +128,20 @@ func main() {
 	}
 
 	logger.Info("HTTP server and microVMs stopped")
+}
+
+func validateListenAddress(address string) error {
+	endpoint, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("parse numeric IP and port: %w", err)
+	}
+	if endpoint.Port() == 0 {
+		return errors.New("port must be greater than zero")
+	}
+	if !endpoint.Addr().Unmap().IsLoopback() {
+		return errors.New("IP must be a loopback address")
+	}
+	return nil
 }
 
 type serverShutdowner interface {
