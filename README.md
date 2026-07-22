@@ -172,6 +172,9 @@ paths. Startup also inventories the reserved jail directory and deterministic
 TAP namespace, plus tagged rules in the `FORWARD` and `POSTROUTING` chains.
 Unowned resources are reported and block startup, but are not automatically
 deleted.
+Each VM directory contains a strict, versioned `fire-fuse-runtime.json`
+manifest binding it to its derived VM ID. Missing, malformed, mismatched, and
+symlinked manifests are treated as ambiguous rather than trusted as ownership.
 An interrupted `starting` record with no recorded host-resource ownership is
 marked `failed` with the stable `runtime_start_failed` reason, so it cannot
 remain permanently queued or consume admission capacity after restart.

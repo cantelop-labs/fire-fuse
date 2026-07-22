@@ -22,6 +22,7 @@ func TestNewJailLayout(t *testing.T) {
 	assertPath(t, "RootDir", layout.RootDir, wantVMDir+"/root")
 	assertPath(t, "ExecutableCopy", layout.ExecutableCopy, wantVMDir+"/root/firecracker")
 	assertPath(t, "PIDFile", layout.PIDFile, wantVMDir+"/root/firecracker.pid")
+	assertPath(t, "RuntimeManifest", layout.RuntimeManifest, wantVMDir+"/fire-fuse-runtime.json")
 	assertPath(t, "HostAPISocket", layout.HostAPISocket, wantVMDir+"/root/run/firecracker.socket")
 	assertPath(t, "JailedAPISocket", layout.JailedAPISocket, "/run/firecracker.socket")
 	assertPath(t, "HostKernelImage", layout.HostKernelImage, wantVMDir+"/root/vmlinux")

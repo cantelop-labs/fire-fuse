@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,13 +16,20 @@ import (
 
 func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 	cfg := testConfig()
-	cfg.RuntimeDir = t.TempDir()
+	runtimeDir, err := os.MkdirTemp("/tmp", "fire-fuse-orphans-")
+	if err != nil {
+		t.Fatalf("MkdirTemp() error = %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
+	cfg.RuntimeDir = runtimeDir
 	jailRoot := filepath.Join(cfg.RuntimeDir, filepath.Base(cfg.FirecrackerBin))
-	for _, id := range []string{"vm-known", "vm-orphan"} {
+	for _, id := range []string{"vm-known", "vm-orphan", "vm-ambiguous"} {
 		if err := os.MkdirAll(filepath.Join(jailRoot, id), 0o700); err != nil {
 			t.Fatalf("MkdirAll(%s) error = %v", id, err)
 		}
 	}
+	writeRuntimeManifest(t, filepath.Join(jailRoot, "vm-known"), "vm-known")
+	writeRuntimeManifest(t, filepath.Join(jailRoot, "vm-orphan"), "vm-orphan")
 	knownTAP, err := network.TAPName("vm-known")
 	if err != nil {
 		t.Fatalf("known TAPName() error = %v", err)
@@ -63,7 +71,9 @@ func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 		t.Fatalf("CheckForOrphans() error = %v, want ErrOrphanedResources", err)
 	}
 	orphanJail := filepath.Join(jailRoot, "vm-orphan")
+	ambiguousJail := filepath.Join(jailRoot, "vm-ambiguous")
 	if !strings.Contains(err.Error(), orphanJail) ||
+		!strings.Contains(err.Error(), ambiguousJail) ||
 		!strings.Contains(err.Error(), orphanTAP) ||
 		!strings.Contains(err.Error(), network.FirewallOwnershipComment(orphanTAP)) {
 		t.Errorf("CheckForOrphans() error = %v, want orphan jail, TAP, and firewall rule", err)
@@ -73,6 +83,14 @@ func TestSupervisorDetectsOrphanedJailsAndTAPs(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), network.FirewallOwnershipComment(knownTAP)) {
 		t.Errorf("CheckForOrphans() reported owned firewall rule: %v", err)
+	}
+}
+
+func writeRuntimeManifest(t *testing.T, vmDir, vmID string) {
+	t.Helper()
+	record := fmt.Sprintf(`{"schema_version":1,"owner":"fire-fuse","vm_id":%q}`, vmID)
+	if err := os.WriteFile(filepath.Join(vmDir, "fire-fuse-runtime.json"), []byte(record), 0o600); err != nil {
+		t.Fatalf("WriteFile(runtime manifest) error = %v", err)
 	}
 }
 

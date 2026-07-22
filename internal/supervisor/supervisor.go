@@ -229,7 +229,16 @@ func (s *Supervisor) CheckForOrphans(machines []microvm.Machine) error {
 	for _, entry := range entries {
 		_, expected := expectedJails[entry.Name()]
 		safeDirectory := entry.IsDir() && entry.Type()&os.ModeSymlink == 0
-		if !expected || !safeDirectory {
+		validManifest := false
+		if safeDirectory {
+			layout, layoutErr := firecracker.NewJailLayout(
+				s.config.RuntimeDir,
+				s.config.FirecrackerBin,
+				entry.Name(),
+			)
+			validManifest = layoutErr == nil && layout.ValidateRuntimeManifest() == nil
+		}
+		if !expected || !safeDirectory || !validManifest {
 			orphanJails = append(orphanJails, filepath.Join(jailRoot, entry.Name()))
 		}
 	}

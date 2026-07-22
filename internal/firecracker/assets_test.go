@@ -24,6 +24,10 @@ func TestPrepareAssets(t *testing.T) {
 
 	assertFile(t, layout.HostKernelImage, "kernel", 0o400)
 	assertFile(t, layout.HostRootFSImage, "rootfs-template", 0o600)
+	assertFile(t, layout.RuntimeManifest, `{"schema_version":1,"owner":"fire-fuse","vm_id":"vm-test"}`+"\n", 0o600)
+	if err := layout.ValidateRuntimeManifest(); err != nil {
+		t.Errorf("ValidateRuntimeManifest() error = %v", err)
+	}
 	wantChowned := []string{
 		layout.HostKernelImage,
 		layout.HostRootFSImage,

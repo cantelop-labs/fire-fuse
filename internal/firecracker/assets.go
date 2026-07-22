@@ -59,6 +59,9 @@ func (l JailLayout) prepareAssets(
 			err = errors.Join(err, fmt.Errorf("clean up partial jail: %w", cleanupErr))
 		}
 	}()
+	if err := l.createRuntimeManifest(); err != nil {
+		return err
+	}
 
 	runDir := filepath.Dir(l.HostAPISocket)
 	if err := os.MkdirAll(runDir, 0o750); err != nil {

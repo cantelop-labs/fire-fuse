@@ -30,6 +30,7 @@ type JailLayout struct {
 	RootDir         string
 	ExecutableCopy  string
 	PIDFile         string
+	RuntimeManifest string
 	HostAPISocket   string
 	JailedAPISocket string
 	HostKernelImage string
@@ -92,6 +93,7 @@ func buildJailLayout(chrootBaseDir, executableName, vmID string) (JailLayout, er
 		RootDir:         rootDir,
 		ExecutableCopy:  filepath.Join(rootDir, executableName),
 		PIDFile:         filepath.Join(rootDir, executableName+".pid"),
+		RuntimeManifest: filepath.Join(vmDir, runtimeManifestFilename),
 		HostAPISocket:   hostAPISocket,
 		JailedAPISocket: jailedAPISocketPath,
 		HostKernelImage: filepath.Join(rootDir, jailedKernelImagePath),
