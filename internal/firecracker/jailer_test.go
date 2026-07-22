@@ -98,6 +98,36 @@ func TestLauncherStartHonorsCancellation(t *testing.T) {
 	}
 }
 
+func TestProcessStopUsesConfiguredGraceAndForceWindows(t *testing.T) {
+	layout := testLauncherLayout(t)
+	config := validLauncherConfig()
+	config.ShutdownGrace = 30 * time.Millisecond
+	config.ShutdownForce = time.Second
+	launcher, err := newLauncher(config, func(string, ...string) *exec.Cmd {
+		return jailerHelperCommand("socket-ignore-term", layout.HostAPISocket)
+	})
+	if err != nil {
+		t.Fatalf("newLauncher() error = %v", err)
+	}
+	process, err := launcher.Start(context.Background(), layout)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	started := time.Now()
+	if err := process.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	if elapsed := time.Since(started); elapsed < config.ShutdownGrace/2 {
+		t.Fatalf("Stop() elapsed = %s, want configured graceful wait before SIGKILL", elapsed)
+	}
+	select {
+	case <-process.Done():
+	default:
+		t.Fatal("process completion remained open after Stop returned")
+	}
+}
+
 func TestNewLauncherRejectsInvalidConfig(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -108,6 +138,8 @@ func TestNewLauncherRejectsInvalidConfig(t *testing.T) {
 		{name: "root UID", change: func(c *LauncherConfig) { c.UID = 0 }},
 		{name: "root GID", change: func(c *LauncherConfig) { c.GID = 0 }},
 		{name: "no timeout", change: func(c *LauncherConfig) { c.SocketTimeout = 0 }},
+		{name: "no shutdown grace", change: func(c *LauncherConfig) { c.ShutdownGrace = 0 }},
+		{name: "no shutdown force", change: func(c *LauncherConfig) { c.ShutdownForce = 0 }},
 	}
 
 	for _, test := range tests {
@@ -180,6 +212,17 @@ func TestJailerHelperProcess(t *testing.T) {
 		defer listener.Close()
 		<-signals
 		os.Exit(0)
+	case "socket-ignore-term":
+		signal.Ignore(syscall.SIGTERM)
+		if err := os.MkdirAll(filepath.Dir(socketPath), 0o750); err != nil {
+			os.Exit(31)
+		}
+		listener, err := net.Listen("unix", socketPath)
+		if err != nil {
+			os.Exit(32)
+		}
+		defer listener.Close()
+		select {}
 	default:
 		os.Exit(30)
 	}
@@ -212,6 +255,8 @@ func validLauncherConfig() LauncherConfig {
 		UID:            1000,
 		GID:            1001,
 		SocketTimeout:  time.Second,
+		ShutdownGrace:  time.Second,
+		ShutdownForce:  time.Second,
 		Output:         io.Discard,
 	}
 }

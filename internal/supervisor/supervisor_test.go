@@ -900,13 +900,21 @@ func TestNewValidatesConfiguration(t *testing.T) {
 	}
 }
 
-func TestLauncherConfigUsesConfiguredAPISocketTimeout(t *testing.T) {
+func TestLauncherConfigUsesConfiguredTimeouts(t *testing.T) {
 	cfg := testConfig()
 	cfg.Timeouts.APISocket = config.Duration(17 * time.Second)
+	cfg.Timeouts.ShutdownGrace = config.Duration(19 * time.Second)
+	cfg.Timeouts.ShutdownForce = config.Duration(23 * time.Second)
 
 	launcher := newLauncherConfig(cfg, io.Discard)
 	if launcher.SocketTimeout != 17*time.Second {
 		t.Errorf("SocketTimeout = %s, want 17s", launcher.SocketTimeout)
+	}
+	if launcher.ShutdownGrace != 19*time.Second {
+		t.Errorf("ShutdownGrace = %s, want 19s", launcher.ShutdownGrace)
+	}
+	if launcher.ShutdownForce != 23*time.Second {
+		t.Errorf("ShutdownForce = %s, want 23s", launcher.ShutdownForce)
 	}
 }
 

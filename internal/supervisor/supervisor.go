@@ -165,6 +165,8 @@ func newLauncherConfig(cfg config.Config, output io.Writer) firecracker.Launcher
 		UID:            cfg.JailerUID,
 		GID:            cfg.JailerGID,
 		SocketTimeout:  time.Duration(cfg.Timeouts.APISocket),
+		ShutdownGrace:  time.Duration(cfg.Timeouts.ShutdownGrace),
+		ShutdownForce:  time.Duration(cfg.Timeouts.ShutdownForce),
 		Output:         output,
 	}
 }

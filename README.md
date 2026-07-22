@@ -137,10 +137,10 @@ The required `timeouts` object uses duration strings such as `"5s"` and
 declares bounds for the full startup operation, API socket readiness, graceful
 and forced process shutdown, cleanup/rollback work, and HTTP server shutdown.
 All durations must be positive. The startup and API socket bounds are enforced;
-restart recovery uses the configured graceful and forced process shutdown
-windows; and context-aware firewall and TAP cleanup uses the configured cleanup
-deadline. The remaining values will be wired into their operations in the
-following implementation steps.
+normal termination and restart recovery use the configured graceful and forced
+process shutdown windows; and context-aware firewall and TAP cleanup uses the
+configured cleanup deadline. The remaining values will be wired into their
+operations in the following implementation steps.
 
 The jailer identity must use a non-root UID and GID. Per-VM jail paths follow
 `RUNTIME_DIR/FIRECRACKER_NAME/VM_ID/root`, with only that VM-specific directory

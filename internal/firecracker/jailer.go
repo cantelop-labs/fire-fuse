@@ -33,6 +33,8 @@ type LauncherConfig struct {
 	UID            int
 	GID            int
 	SocketTimeout  time.Duration
+	ShutdownGrace  time.Duration
+	ShutdownForce  time.Duration
 	Output         io.Writer
 }
 
@@ -92,7 +94,7 @@ func (l *Launcher) Start(ctx context.Context, layout JailLayout) (*Process, erro
 		return nil, fmt.Errorf("start Firecracker jailer: %w", err)
 	}
 
-	process := newProcess(cmd)
+	process := newProcess(cmd, l.config.ShutdownGrace, l.config.ShutdownForce)
 	if err := waitForAPISocket(ctx, layout.HostAPISocket, l.config.SocketTimeout, process); err != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), processAbortTimeout)
 		defer cancel()
@@ -103,14 +105,21 @@ func (l *Launcher) Start(ctx context.Context, layout JailLayout) (*Process, erro
 
 // Process is one supervised jailer/Firecracker operating-system process.
 type Process struct {
-	cmd    *exec.Cmd
-	done   chan struct{}
-	err    error
-	stopMu sync.Mutex
+	cmd           *exec.Cmd
+	done          chan struct{}
+	err           error
+	shutdownGrace time.Duration
+	shutdownForce time.Duration
+	stopMu        sync.Mutex
 }
 
-func newProcess(cmd *exec.Cmd) *Process {
-	process := &Process{cmd: cmd, done: make(chan struct{})}
+func newProcess(cmd *exec.Cmd, shutdownGrace, shutdownForce time.Duration) *Process {
+	process := &Process{
+		cmd:           cmd,
+		done:          make(chan struct{}),
+		shutdownGrace: shutdownGrace,
+		shutdownForce: shutdownForce,
+	}
 	go func() {
 		process.err = cmd.Wait()
 		close(process.done)
@@ -134,7 +143,10 @@ func (p *Process) Wait() error {
 	return p.err
 }
 
-// Stop sends SIGTERM, then force-kills the process if the context expires.
+// Stop sends SIGTERM, waits for the configured grace window, then sends
+// SIGKILL and confirms exit within the configured force window. Caller
+// cancellation shortens the graceful wait but cannot interrupt confirmation
+// after SIGKILL.
 func (p *Process) Stop(ctx context.Context) error {
 	p.stopMu.Lock()
 	defer p.stopMu.Unlock()
@@ -148,17 +160,26 @@ func (p *Process) Stop(ctx context.Context) error {
 	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return fmt.Errorf("signal Firecracker process: %w", err)
 	}
+	graceCtx, cancelGrace := context.WithTimeout(ctx, p.shutdownGrace)
+	select {
+	case <-p.done:
+		cancelGrace()
+		return nil
+	case <-graceCtx.Done():
+	}
+	cancelGrace()
+
+	if err := p.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return fmt.Errorf("kill Firecracker process: %w", err)
+	}
+	forceCtx, cancelForce := context.WithTimeout(context.WithoutCancel(ctx), p.shutdownForce)
+	defer cancelForce()
 	select {
 	case <-p.done:
 		return nil
-	case <-ctx.Done():
+	case <-forceCtx.Done():
+		return fmt.Errorf("confirm Firecracker exit after SIGKILL: %w", forceCtx.Err())
 	}
-
-	if err := p.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return errors.Join(ctx.Err(), fmt.Errorf("kill Firecracker process: %w", err))
-	}
-	<-p.done
-	return fmt.Errorf("force-kill Firecracker process: %w", ctx.Err())
 }
 
 func waitForAPISocket(ctx context.Context, socketPath string, timeout time.Duration, process *Process) error {
@@ -225,8 +246,8 @@ func validateLauncherConfig(config LauncherConfig) error {
 	if config.UID < 1 || config.GID < 1 {
 		return fmt.Errorf("%w: jail identity must be non-root", ErrInvalidLauncherConfig)
 	}
-	if config.SocketTimeout <= 0 {
-		return fmt.Errorf("%w: socket timeout must be positive", ErrInvalidLauncherConfig)
+	if config.SocketTimeout <= 0 || config.ShutdownGrace <= 0 || config.ShutdownForce <= 0 {
+		return fmt.Errorf("%w: socket and shutdown timeouts must be positive", ErrInvalidLauncherConfig)
 	}
 	return nil
 }
