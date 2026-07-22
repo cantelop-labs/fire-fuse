@@ -1,4 +1,4 @@
-package main
+package recovery
 
 import (
 	"context"
@@ -37,7 +37,7 @@ func (f *fakeRuntimeRecoverer) Recover(
 	return checkpoint(microvm.RuntimeOwnership{})
 }
 
-func TestRecoverPersistedRuntimes(t *testing.T) {
+func TestReconcilePersistedRuntimes(t *testing.T) {
 	at := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
 	store, err := microvm.OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
@@ -66,13 +66,13 @@ func TestRecoverPersistedRuntimes(t *testing.T) {
 	}
 	recoverer := &fakeRuntimeRecoverer{}
 
-	if err := recoverPersistedRuntimes(
+	if err := Reconcile(
 		context.Background(),
 		store,
 		recoverer,
 		func() time.Time { return at },
 	); err != nil {
-		t.Fatalf("recoverPersistedRuntimes() error = %v", err)
+		t.Fatalf("Reconcile() error = %v", err)
 	}
 	if len(recoverer.machines) != 1 ||
 		recoverer.machines[0].ID != "vm-owned" ||
@@ -97,7 +97,7 @@ func TestRecoverPersistedRuntimes(t *testing.T) {
 	}
 }
 
-func TestRecoverInterruptedEmptyStartupIsIdempotent(t *testing.T) {
+func TestReconcileInterruptedEmptyStartupIsIdempotent(t *testing.T) {
 	createdAt := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
 	failedAt := createdAt.Add(time.Minute)
 	store := microvm.NewMemoryStore()
@@ -107,21 +107,21 @@ func TestRecoverInterruptedEmptyStartupIsIdempotent(t *testing.T) {
 	}
 	recoverer := &fakeRuntimeRecoverer{}
 
-	if err := recoverPersistedRuntimes(
+	if err := Reconcile(
 		context.Background(),
 		store,
 		recoverer,
 		func() time.Time { return failedAt },
 	); err != nil {
-		t.Fatalf("first recoverPersistedRuntimes() error = %v", err)
+		t.Fatalf("first Reconcile() error = %v", err)
 	}
-	if err := recoverPersistedRuntimes(
+	if err := Reconcile(
 		context.Background(),
 		store,
 		recoverer,
 		func() time.Time { return failedAt.Add(time.Minute) },
 	); err != nil {
-		t.Fatalf("second recoverPersistedRuntimes() error = %v", err)
+		t.Fatalf("second Reconcile() error = %v", err)
 	}
 
 	stored, err := store.Get(machine.ID)
@@ -151,7 +151,7 @@ func testRecoveryMachine(id string, state microvm.State, at time.Time) microvm.M
 	}
 }
 
-func TestRecoverPersistedRuntimesLeavesRetryableOwnershipOnFailure(t *testing.T) {
+func TestReconcileLeavesRetryableOwnershipOnFailure(t *testing.T) {
 	store := microvm.NewMemoryStore()
 	machine := microvm.Machine{
 		ID:      "vm-owned",
@@ -164,14 +164,14 @@ func TestRecoverPersistedRuntimesLeavesRetryableOwnershipOnFailure(t *testing.T)
 	wantErr := errors.New("termination failed")
 	recoverer := &fakeRuntimeRecoverer{err: wantErr}
 
-	err := recoverPersistedRuntimes(
+	err := Reconcile(
 		context.Background(),
 		store,
 		recoverer,
 		time.Now,
 	)
 	if !errors.Is(err, wantErr) {
-		t.Fatalf("recoverPersistedRuntimes() error = %v, want recovery failure", err)
+		t.Fatalf("Reconcile() error = %v, want recovery failure", err)
 	}
 	stored, err := store.Get(machine.ID)
 	if err != nil {
@@ -182,7 +182,7 @@ func TestRecoverPersistedRuntimesLeavesRetryableOwnershipOnFailure(t *testing.T)
 	}
 }
 
-func TestCheckForOrphanedResources(t *testing.T) {
+func TestCheckForOrphans(t *testing.T) {
 	store := microvm.NewMemoryStore()
 	machine := microvm.Machine{ID: "vm-test", State: microvm.StateTerminated}
 	if err := store.Create(machine); err != nil {
@@ -191,9 +191,9 @@ func TestCheckForOrphanedResources(t *testing.T) {
 	wantErr := errors.New("orphaned resources")
 	checker := &fakeOrphanChecker{err: wantErr}
 
-	err := checkForOrphanedResources(store, checker)
+	err := CheckForOrphans(store, checker)
 	if !errors.Is(err, wantErr) {
-		t.Fatalf("checkForOrphanedResources() error = %v, want orphan error", err)
+		t.Fatalf("CheckForOrphans() error = %v, want orphan error", err)
 	}
 	if len(checker.machines) != 1 || checker.machines[0].ID != machine.ID {
 		t.Errorf("checked machines = %#v, want %s", checker.machines, machine.ID)
