@@ -18,12 +18,23 @@ From the repository on a machine with Go 1.26.2 or later:
 
 This produces the orchestrator, the real-host integration test binary, and
 checksums under `dist/`. Obtain matching, pinned x86-64 Firecracker and jailer
-binaries plus a compatible guest kernel and ext4 rootfs separately. Verify all
-upstream checksums before copying them to the host.
+binaries from an official release and verify its published checksum before
+copying them to the host.
 
 The guest kernel must support Linux IP autoconfiguration. For the staging
 qualification, the rootfs must start a TCP service such as SSH so the test can
 prove the guest completed boot and is reachable.
+
+On the Linux staging host, install `curl`, `e2fsprogs`, `squashfs-tools`, and
+`systemd`, then create the pinned Firecracker CI guest fixture. The script
+verifies the embedded SHA-256 hashes, injects only the selected public key,
+enables SSH, and produces the ext4 image used by the installer:
+
+```sh
+sudo ./deploy/hetzner/prepare-guest.sh \
+  ~/.ssh/id_ed25519.pub \
+  ./artifacts
+```
 
 ## 2. Order a dedicated server
 
@@ -48,13 +59,19 @@ should be installed for root access:
 ./deploy/hetzner/robot-server.sh keys | jq .
 ```
 
+If the account has no suitable key, register a local public key:
+
+```sh
+./deploy/hetzner/robot-server.sh add-key fire-fuse-staging ~/.ssh/id_ed25519.pub | jq .
+```
+
 Prepare an order. It is a Robot API validation request until `--execute` is
 present:
 
 ```sh
 export HETZNER_PRODUCT_ID='EX44-1-LTD'
 export HETZNER_LOCATION='FSN1'
-export HETZNER_DIST='Ubuntu 24.04 LTS'
+export HETZNER_DIST='Ubuntu 24.04 LTS base'
 export HETZNER_SSH_KEY_FINGERPRINT='...'
 export HETZNER_ADD_IPV4=1
 

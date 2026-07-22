@@ -6,6 +6,7 @@ usage() {
     'Usage:' \
     '  robot-server.sh products [PRODUCT_ID]' \
     '  robot-server.sh keys' \
+    '  robot-server.sh add-key NAME PUBLIC_KEY_PATH' \
     '  robot-server.sh order [--execute]' \
     '  robot-server.sh order-status TRANSACTION_ID' \
     '  robot-server.sh cancel SERVER_NUMBER [--execute]' \
@@ -67,6 +68,19 @@ curl_robot() {
 }
 
 case "${command_name}" in
+  add-key)
+    [[ $# -eq 2 ]] || fail 'add-key requires a name and public-key path'
+    key_name="$1"
+    key_path="$2"
+    [[ -n "${key_name}" && "${key_name}" != *$'\n'* && "${key_name}" != *$'\r'* ]] || \
+      fail 'invalid SSH key name'
+    [[ -f "${key_path}" && -s "${key_path}" ]] || \
+      fail "SSH public key is not a non-empty regular file: ${key_path}"
+    curl_robot \
+      --data-urlencode "name=${key_name}" \
+      --data-urlencode "data@${key_path}" \
+      "${base_url}/key"
+    ;;
   keys)
     [[ $# -eq 0 ]] || fail 'keys accepts no arguments'
     curl_robot "${base_url}/key"
