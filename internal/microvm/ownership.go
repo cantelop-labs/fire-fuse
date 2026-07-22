@@ -66,13 +66,15 @@ func (o RuntimeOwnership) Validate() error {
 	if o.ForwardingApplied && !o.TAPCreated {
 		return fmt.Errorf("%w: forwarding ownership requires TAP ownership", ErrInvalidRuntimeOwnership)
 	}
-	if err := o.Process.validate(); err != nil {
+	if err := o.Process.Validate(); err != nil {
 		return err
 	}
 	return nil
 }
 
-func (p ProcessIdentity) validate() error {
+// Validate rejects incomplete identities that could mistake a reused PID for
+// the originally supervised process.
+func (p ProcessIdentity) Validate() error {
 	if p == (ProcessIdentity{}) {
 		return nil
 	}
