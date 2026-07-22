@@ -137,6 +137,9 @@ func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, 
 	}
 
 	machine.State = next
+	if next == StateTerminated {
+		machine.Runtime = RuntimeOwnership{}
+	}
 	machine.UpdatedAt = at
 	s.machines[id] = machine
 

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -34,6 +35,8 @@ PRAGMA user_version = 1;
 type SQLiteStore struct {
 	db *sql.DB
 }
+
+var _ Store = (*SQLiteStore)(nil)
 
 // OpenSQLiteStore opens or initializes a versioned state database.
 func OpenSQLiteStore(path string) (*SQLiteStore, error) {
@@ -145,6 +148,140 @@ func (s *SQLiteStore) List() ([]Machine, error) {
 		return nil, fmt.Errorf("iterate persisted microVM records: %w", err)
 	}
 	return machines, nil
+}
+
+// Activate atomically records runtime ownership and enters the running state.
+func (s *SQLiteStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error) {
+	if err := runtime.Ownership.Validate(); err != nil {
+		return Machine{}, err
+	}
+	return s.mutate(id, func(machine Machine) (Machine, error) {
+		if machine.State == StateRunning &&
+			machine.Network == runtime.Network &&
+			machine.Runtime == runtime.Ownership {
+			return machine, nil
+		}
+		if !CanTransition(machine.State, StateRunning) {
+			return Machine{}, fmt.Errorf(
+				"%w: %s -> %s",
+				ErrInvalidTransition,
+				machine.State,
+				StateRunning,
+			)
+		}
+		machine.State = StateRunning
+		machine.Network = runtime.Network
+		machine.Runtime = runtime.Ownership
+		machine.UpdatedAt = at
+		return machine, nil
+	})
+}
+
+// Transition atomically advances one microVM lifecycle state.
+func (s *SQLiteStore) Transition(id string, next State, at time.Time) (Machine, error) {
+	return s.mutate(id, func(machine Machine) (Machine, error) {
+		if machine.State == next {
+			return machine, nil
+		}
+		if next == StateRunning {
+			return Machine{}, fmt.Errorf("%w: use Activate to enter %s", ErrInvalidTransition, StateRunning)
+		}
+		if !CanTransition(machine.State, next) {
+			return Machine{}, fmt.Errorf(
+				"%w: %s -> %s",
+				ErrInvalidTransition,
+				machine.State,
+				next,
+			)
+		}
+		machine.State = next
+		if next == StateTerminated {
+			machine.Runtime = RuntimeOwnership{}
+		}
+		machine.UpdatedAt = at
+		return machine, nil
+	})
+}
+
+// Fail atomically records a safe failure and enters the failed state.
+func (s *SQLiteStore) Fail(id string, failure Failure, at time.Time) (Machine, error) {
+	return s.mutate(id, func(machine Machine) (Machine, error) {
+		if machine.State != StateFailed && !CanTransition(machine.State, StateFailed) {
+			return Machine{}, fmt.Errorf(
+				"%w: %s -> %s",
+				ErrInvalidTransition,
+				machine.State,
+				StateFailed,
+			)
+		}
+		if machine.State == StateFailed && machine.Failure == failure {
+			return machine, nil
+		}
+		machine.State = StateFailed
+		machine.Failure = failure
+		machine.UpdatedAt = at
+		return machine, nil
+	})
+}
+
+func (s *SQLiteStore) mutate(
+	id string,
+	change func(Machine) (Machine, error),
+) (Machine, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Machine{}, fmt.Errorf("begin persisted microVM mutation: %w", err)
+	}
+	defer tx.Rollback()
+
+	var storedID string
+	var storedState State
+	var record []byte
+	err = tx.QueryRow(
+		"SELECT id, state, record FROM machines WHERE id = ?",
+		id,
+	).Scan(&storedID, &storedState, &record)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return Machine{}, fmt.Errorf("read persisted microVM for mutation: %w", err)
+	}
+	machine, err := decodeSQLiteMachine(storedID, storedState, record)
+	if err != nil {
+		return Machine{}, err
+	}
+	next, err := change(machine)
+	if err != nil {
+		return Machine{}, err
+	}
+	if next == machine {
+		return machine, nil
+	}
+	nextRecord, err := encodeMachineRecord(next)
+	if err != nil {
+		return Machine{}, err
+	}
+	result, err := tx.Exec(
+		"UPDATE machines SET state = ?, record = ? WHERE id = ?",
+		next.State,
+		nextRecord,
+		id,
+	)
+	if err != nil {
+		return Machine{}, fmt.Errorf("write persisted microVM mutation: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return Machine{}, fmt.Errorf("inspect persisted microVM mutation: %w", err)
+	}
+	if rows != 1 {
+		return Machine{}, fmt.Errorf("persisted microVM disappeared during mutation: %s", id)
+	}
+	if err := tx.Commit(); err != nil {
+		return Machine{}, fmt.Errorf("commit persisted microVM mutation: %w", err)
+	}
+	return next, nil
 }
 
 func decodeSQLiteMachine(storedID string, storedState State, record []byte) (Machine, error) {
