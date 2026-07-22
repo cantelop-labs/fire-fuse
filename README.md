@@ -59,6 +59,10 @@ whether the HTTP process is alive:
 curl http://127.0.0.1:8080/healthz
 ```
 
+Every API response includes `X-Request-ID`. A caller-supplied identifier is
+preserved only when it is 1–64 ASCII letters, digits, dots, underscores, or
+hyphens and begins with a letter or digit; otherwise fire-fuse generates one.
+
 `/healthz` only reports that the HTTP process is alive. `/readyz` reruns host
 preflight checks and returns `200 OK` only while the host can accept lifecycle
 work:

@@ -50,7 +50,7 @@ func NewHandlerWithReadiness(lifecycle Lifecycle, ready ReadinessCheck) http.Han
 	mux.HandleFunc("GET /v1/vms/{id}", getMachine(lifecycle))
 	mux.HandleFunc("DELETE /v1/vms/{id}", terminateMachine(lifecycle))
 
-	return mux
+	return withRequestID(mux)
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {

@@ -50,8 +50,11 @@ func TestCreateMachine(t *testing.T) {
 	var received microvm.CreateSpec
 	requestContext := context.WithValue(context.Background(), contextKey{}, "create request")
 	handler := NewHandler(creatorFunc(func(ctx context.Context, spec microvm.CreateSpec) (microvm.Machine, error) {
-		if ctx != requestContext {
-			t.Errorf("CreateAndStart() context was not the request context")
+		if got := ctx.Value(contextKey{}); got != "create request" {
+			t.Errorf("CreateAndStart() context value = %v, want request context value", got)
+		}
+		if got := RequestID(ctx); got == "" {
+			t.Error("CreateAndStart() context has no request ID")
 		}
 		received = spec
 		return wantMachine, nil

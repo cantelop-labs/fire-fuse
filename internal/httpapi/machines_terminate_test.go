@@ -29,8 +29,11 @@ func TestTerminateMachine(t *testing.T) {
 			list: func() ([]microvm.Machine, error) { return nil, nil },
 		},
 		terminate: func(ctx context.Context, id string) (microvm.Machine, error) {
-			if ctx != requestContext {
-				t.Errorf("Terminate() context was not the request context")
+			if got := ctx.Value(contextKey{}); got != "request" {
+				t.Errorf("Terminate() context value = %v, want request context value", got)
+			}
+			if got := RequestID(ctx); got == "" {
+				t.Error("Terminate() context has no request ID")
 			}
 			receivedID = id
 			return microvm.Machine{ID: id, State: microvm.StateTerminated}, nil
