@@ -46,8 +46,8 @@ func main() {
 		logger.Error("could not open lifecycle state database", "path", cfg.StateDB, "error", err)
 		os.Exit(1)
 	}
-	if err := rejectUnrecoveredRuntimes(store); err != nil {
-		logger.Error("lifecycle state requires startup recovery", "error", err)
+	if err := recoverPersistedRuntimes(context.Background(), store, runtimeSupervisor, time.Now); err != nil {
+		logger.Error("could not recover persisted microVM runtimes", "error", err)
 		if closeErr := store.Close(); closeErr != nil {
 			logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", closeErr)
 		}
@@ -109,17 +109,46 @@ func main() {
 	logger.Info("HTTP server and microVMs stopped")
 }
 
-// rejectUnrecoveredRuntimes prevents the API from forgetting host resources
-// left by a previous process. The startup recovery step will replace this
-// temporary fail-closed boundary with verified cleanup.
-func rejectUnrecoveredRuntimes(store microvm.Store) error {
+type runtimeRecoverer interface {
+	Recover(context.Context, microvm.Machine, microvm.RuntimeCheckpoint) error
+}
+
+// recoverPersistedRuntimes completes interrupted cleanup before the API starts.
+func recoverPersistedRuntimes(
+	ctx context.Context,
+	store microvm.Store,
+	recoverer runtimeRecoverer,
+	now func() time.Time,
+) error {
 	machines, err := store.List()
 	if err != nil {
 		return fmt.Errorf("list persisted microVMs: %w", err)
 	}
 	for _, machine := range machines {
-		if machine.Runtime != (microvm.RuntimeOwnership{}) {
-			return fmt.Errorf("microVM %s still owns runtime resources", machine.ID)
+		if machine.Runtime == (microvm.RuntimeOwnership{}) {
+			if machine.State == microvm.StateStopping {
+				if _, err := store.Transition(machine.ID, microvm.StateTerminated, now().UTC()); err != nil {
+					return fmt.Errorf("finish recovered microVM %s termination: %w", machine.ID, err)
+				}
+			}
+			continue
+		}
+
+		if machine.State != microvm.StateStopping {
+			machine, err = store.Transition(machine.ID, microvm.StateStopping, now().UTC())
+			if err != nil {
+				return fmt.Errorf("mark recovered microVM %s stopping: %w", machine.ID, err)
+			}
+		}
+		checkpoint := func(ownership microvm.RuntimeOwnership) error {
+			_, err := store.CheckpointRuntime(machine.ID, ownership, now().UTC())
+			return err
+		}
+		if err := recoverer.Recover(ctx, machine, checkpoint); err != nil {
+			return fmt.Errorf("recover microVM %s runtime: %w", machine.ID, err)
+		}
+		if _, err := store.Transition(machine.ID, microvm.StateTerminated, now().UTC()); err != nil {
+			return fmt.Errorf("finish recovered microVM %s termination: %w", machine.ID, err)
 		}
 	}
 	return nil

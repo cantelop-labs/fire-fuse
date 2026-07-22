@@ -141,12 +141,15 @@ mutate this host-wide kernel setting.
 
 ## Restart recovery policy
 
-The first recovery implementation will clean up interrupted runtimes before it
-accepts new lifecycle requests; it will not reattach to microVMs that survived a
-fire-fuse process crash. Runtime ownership records distinguish a process by PID,
-Linux boot ID, and process start time so recovery never signals a process based
-on a reusable PID alone. Jail and socket paths remain derived from trusted host
-configuration rather than persisted as authoritative paths.
+Startup cleans up interrupted runtimes before accepting new lifecycle requests;
+it does not reattach to microVMs that survived a fire-fuse process crash. A live
+recorded process is verified by PID, Linux boot ID, and process start time, then
+terminated and observed through a Linux pidfd so PID reuse cannot redirect a
+signal. Stale process identities are never signaled. Cleanup checkpoints each
+released firewall, TAP, address, and jail resource in SQLite; any incomplete
+recovery prevents the HTTP listener from opening. Jail and socket paths remain
+derived from trusted host configuration rather than persisted as authoritative
+paths.
 
 DNS configuration is intentionally outside the orchestrator's minimal scope.
 Guest images may provide their own resolver configuration.

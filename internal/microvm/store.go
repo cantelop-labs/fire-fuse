@@ -27,8 +27,8 @@ type Store interface {
 
 // MemoryStore keeps microVM state in process memory.
 //
-// It is suitable for developing the lifecycle behavior, but all state is lost
-// when fire-fuse exits. A durable implementation will replace it later.
+// It is suitable for isolated lifecycle tests. Production uses SQLiteStore so
+// state survives fire-fuse process exits.
 type MemoryStore struct {
 	mu       sync.RWMutex
 	machines map[string]Machine

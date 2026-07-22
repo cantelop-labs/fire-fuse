@@ -39,13 +39,14 @@ type bootClient interface {
 }
 
 type dependencies struct {
-	newLayout       func(string, string, string) (firecracker.JailLayout, error)
-	prepare         func(firecracker.JailLayout, string, string, int, int) error
-	cleanup         func(firecracker.JailLayout) error
-	launch          func(context.Context, firecracker.JailLayout) (managedProcess, error)
-	processIdentity func(int) (microvm.ProcessIdentity, error)
-	newClient       func(string) (bootClient, error)
-	network         *networkDependencies
+	newLayout        func(string, string, string) (firecracker.JailLayout, error)
+	prepare          func(firecracker.JailLayout, string, string, int, int) error
+	cleanup          func(firecracker.JailLayout) error
+	launch           func(context.Context, firecracker.JailLayout) (managedProcess, error)
+	processIdentity  func(int) (microvm.ProcessIdentity, error)
+	terminateProcess func(context.Context, microvm.ProcessIdentity, time.Duration, time.Duration) (processTerminationResult, error)
+	newClient        func(string) (bootClient, error)
+	network          *networkDependencies
 }
 
 type networkDependencies struct {
@@ -129,7 +130,8 @@ func New(cfg config.Config, output io.Writer) (*Supervisor, error) {
 		launch: func(ctx context.Context, layout firecracker.JailLayout) (managedProcess, error) {
 			return launcher.Start(ctx, layout)
 		},
-		processIdentity: readLinuxProcessIdentity,
+		processIdentity:  readLinuxProcessIdentity,
+		terminateProcess: terminateVerifiedLinuxProcess,
 		newClient: func(socketPath string) (bootClient, error) {
 			return firecracker.NewClient(socketPath)
 		},
@@ -159,6 +161,119 @@ func newSupervisorWithDependencies(cfg config.Config, deps dependencies) *Superv
 func (s *Supervisor) Validate(spec microvm.CreateSpec) error {
 	_, err := s.config.GetProfile(spec.Profile)
 	return classifyProfileError(err)
+}
+
+// Recover safely releases host resources recorded by a previous fire-fuse
+// process. The caller must first move the persisted lifecycle state to stopping.
+func (s *Supervisor) Recover(
+	ctx context.Context,
+	machine microvm.Machine,
+	checkpoint microvm.RuntimeCheckpoint,
+) error {
+	ownership := machine.Runtime
+	if ownership == (microvm.RuntimeOwnership{}) {
+		return nil
+	}
+	if machine.State != microvm.StateStopping {
+		return fmt.Errorf("recover runtime ownership: machine state is %s, want stopping", machine.State)
+	}
+	if err := ownership.Validate(); err != nil {
+		return fmt.Errorf("validate recovered runtime ownership: %w", err)
+	}
+
+	layout, err := s.deps.newLayout(s.config.RuntimeDir, s.config.FirecrackerBin, machine.ID)
+	if err != nil {
+		return fmt.Errorf("derive recovered Firecracker jail layout: %w", err)
+	}
+	owned := &instance{
+		layout:          layout,
+		jailPrepared:    ownership.JailPrepared,
+		processIdentity: ownership.Process,
+	}
+	if ownership.AddressAllocated {
+		if s.deps.network == nil {
+			return errors.New("recover network ownership: network dependencies are unavailable")
+		}
+		allocation, err := recoveredNetworkAllocation(ownership.Network, s.config.Network.AddressPool)
+		if err != nil {
+			return err
+		}
+		if ownership.TAPCreated {
+			expectedTAPName, err := network.TAPName(machine.ID)
+			if err != nil {
+				return fmt.Errorf("derive recovered TAP name: %w", err)
+			}
+			if ownership.TAPName != expectedTAPName {
+				return fmt.Errorf(
+					"recover TAP ownership: persisted name %q does not match derived name %q",
+					ownership.TAPName,
+					expectedTAPName,
+				)
+			}
+		}
+		owned.network = &instanceNetwork{
+			addressAllocated: ownership.AddressAllocated,
+			tapOwned:         ownership.TAPCreated,
+			forwardingOwned:  ownership.ForwardingApplied,
+			tapName:          ownership.TAPName,
+			allocation:       allocation,
+		}
+	}
+
+	if owned.processIdentity != (microvm.ProcessIdentity{}) {
+		if s.deps.terminateProcess == nil {
+			return errors.New("recover Firecracker process: pidfd termination is unavailable")
+		}
+		if _, err := s.deps.terminateProcess(
+			ctx,
+			owned.processIdentity,
+			rollbackStopTimeout,
+			rollbackStopTimeout,
+		); err != nil {
+			return fmt.Errorf("terminate recovered Firecracker process: %w", err)
+		}
+		identity := owned.processIdentity
+		owned.processIdentity = microvm.ProcessIdentity{}
+		if err := checkpointOwnership(checkpoint, owned, "recovering the Firecracker process"); err != nil {
+			owned.processIdentity = identity
+			return err
+		}
+	}
+
+	if err := s.cleanupInstance(ctx, machine.ID, owned, checkpoint); err != nil {
+		return fmt.Errorf("clean up recovered Firecracker runtime: %w", err)
+	}
+	return nil
+}
+
+func recoveredNetworkAllocation(
+	assignment microvm.NetworkAssignment,
+	configuredPool string,
+) (network.Allocation, error) {
+	subnet, subnetErr := netip.ParsePrefix(assignment.Subnet)
+	hostIP, hostErr := netip.ParseAddr(assignment.GatewayIP)
+	guestIP, guestErr := netip.ParseAddr(assignment.GuestIP)
+	if subnetErr != nil || hostErr != nil || guestErr != nil {
+		return network.Allocation{}, errors.New("parse recovered network assignment")
+	}
+	pool, err := netip.ParsePrefix(configuredPool)
+	if err != nil {
+		return network.Allocation{}, fmt.Errorf("parse configured network pool for recovery: %w", err)
+	}
+	lastAddress := guestIP.Next()
+	if !pool.Contains(subnet.Addr()) || !pool.Contains(lastAddress) {
+		return network.Allocation{}, fmt.Errorf(
+			"recover network assignment: subnet %s is outside configured pool %s",
+			subnet,
+			pool,
+		)
+	}
+	return network.Allocation{
+		Subnet:   subnet,
+		HostIP:   hostIP,
+		GuestIP:  guestIP,
+		GuestMAC: assignment.GuestMAC,
+	}, nil
 }
 
 // Start prepares, launches, configures, and registers one Firecracker microVM.
