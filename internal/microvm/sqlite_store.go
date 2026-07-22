@@ -76,6 +76,91 @@ func (s *SQLiteStore) Close() error {
 	return s.db.Close()
 }
 
+// Create inserts one validated microVM record.
+func (s *SQLiteStore) Create(machine Machine) error {
+	record, err := encodeMachineRecord(machine)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.Exec(
+		"INSERT INTO machines (id, state, record) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
+		machine.ID,
+		machine.State,
+		record,
+	)
+	if err != nil {
+		return fmt.Errorf("insert persisted microVM record: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect persisted microVM insert: %w", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("%w: %s", ErrAlreadyExists, machine.ID)
+	}
+	return nil
+}
+
+// Get returns one validated persisted microVM record.
+func (s *SQLiteStore) Get(id string) (Machine, error) {
+	var storedID string
+	var storedState State
+	var record []byte
+	err := s.db.QueryRow(
+		"SELECT id, state, record FROM machines WHERE id = ?",
+		id,
+	).Scan(&storedID, &storedState, &record)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return Machine{}, fmt.Errorf("read persisted microVM record: %w", err)
+	}
+	return decodeSQLiteMachine(storedID, storedState, record)
+}
+
+// List returns all validated persisted records in stable ID order.
+func (s *SQLiteStore) List() ([]Machine, error) {
+	rows, err := s.db.Query("SELECT id, state, record FROM machines ORDER BY id")
+	if err != nil {
+		return nil, fmt.Errorf("list persisted microVM records: %w", err)
+	}
+	defer rows.Close()
+
+	machines := make([]Machine, 0)
+	for rows.Next() {
+		var storedID string
+		var storedState State
+		var record []byte
+		if err := rows.Scan(&storedID, &storedState, &record); err != nil {
+			return nil, fmt.Errorf("scan persisted microVM record: %w", err)
+		}
+		machine, err := decodeSQLiteMachine(storedID, storedState, record)
+		if err != nil {
+			return nil, err
+		}
+		machines = append(machines, machine)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate persisted microVM records: %w", err)
+	}
+	return machines, nil
+}
+
+func decodeSQLiteMachine(storedID string, storedState State, record []byte) (Machine, error) {
+	machine, err := decodeMachineRecord(record)
+	if err != nil {
+		return Machine{}, err
+	}
+	if machine.ID != storedID || machine.State != storedState {
+		return Machine{}, fmt.Errorf(
+			"%w: indexed identity does not match record",
+			ErrInvalidMachineRecord,
+		)
+	}
+	return machine, nil
+}
+
 func initializeSQLite(ctx context.Context, db *sql.DB) error {
 	for _, pragma := range []string{
 		"PRAGMA journal_mode = DELETE",
