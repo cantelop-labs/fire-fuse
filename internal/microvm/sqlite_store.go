@@ -18,6 +18,7 @@ const sqliteSchemaVersion = 1
 
 var (
 	ErrInvalidSQLitePath       = errors.New("invalid SQLite state path")
+	ErrUnsafeSQLiteFile        = errors.New("unsafe SQLite state file")
 	ErrSQLiteStoreLocked       = errors.New("SQLite state store is already owned by another process")
 	ErrUnsupportedSQLiteSchema = errors.New("unsupported SQLite state schema")
 )
@@ -51,23 +52,9 @@ func OpenSQLiteStore(path string) (*SQLiteStore, error) {
 		return nil, err
 	}
 
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
+	if err := prepareSQLiteStateFile(path); err != nil {
 		return nil, errors.Join(
-			fmt.Errorf("create SQLite state file: %w", err),
-			releaseSQLiteStoreLock(lockFile),
-		)
-	}
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		return nil, errors.Join(
-			fmt.Errorf("secure SQLite state file: %w", err),
-			releaseSQLiteStoreLock(lockFile),
-		)
-	}
-	if err := file.Close(); err != nil {
-		return nil, errors.Join(
-			fmt.Errorf("close SQLite state file: %w", err),
+			err,
 			releaseSQLiteStoreLock(lockFile),
 		)
 	}
@@ -88,6 +75,62 @@ func OpenSQLiteStore(path string) (*SQLiteStore, error) {
 		return nil, errors.Join(err, releaseSQLiteStoreLock(lockFile))
 	}
 	return &SQLiteStore{db: db, lockFile: lockFile}, nil
+}
+
+// prepareSQLiteStateFile validates the opened inode rather than trusting
+// pathname metadata. The caller must separately ensure the parent hierarchy is
+// trusted before SQLite later reopens this pathname.
+func prepareSQLiteStateFile(path string) (err error) {
+	fd, err := unix.Open(
+		path,
+		unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW,
+		0o600,
+	)
+	if err != nil {
+		return fmt.Errorf("%w: open without following symlinks: %w", ErrUnsafeSQLiteFile, err)
+	}
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil {
+		_ = unix.Close(fd)
+		return fmt.Errorf("%w: create state file handle", ErrUnsafeSQLiteFile)
+	}
+	defer func() {
+		err = errors.Join(err, wrapSQLiteStateCloseError(file.Close()))
+	}()
+
+	if err := validateSQLiteStateFile(file, uint32(os.Geteuid())); err != nil {
+		return err
+	}
+	if err := file.Chmod(0o600); err != nil {
+		return fmt.Errorf("%w: set mode 0600: %w", ErrUnsafeSQLiteFile, err)
+	}
+	return nil
+}
+
+func validateSQLiteStateFile(file *os.File, expectedUID uint32) error {
+	var stat unix.Stat_t
+	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
+		return fmt.Errorf("%w: inspect opened file: %w", ErrUnsafeSQLiteFile, err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("%w: opened inode is not a regular file", ErrUnsafeSQLiteFile)
+	}
+	if stat.Uid != expectedUID {
+		return fmt.Errorf(
+			"%w: opened inode is owned by UID %d, want effective UID %d",
+			ErrUnsafeSQLiteFile,
+			stat.Uid,
+			expectedUID,
+		)
+	}
+	return nil
+}
+
+func wrapSQLiteStateCloseError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("close SQLite state file: %w", err)
 }
 
 // Close releases the database connection and lifetime process lock.

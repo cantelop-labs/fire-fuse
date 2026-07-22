@@ -101,6 +101,8 @@ Important checks include:
 - `jailer_uid` and `jailer_gid` are nonzero and reserved for jailed runtimes.
 - `runtime_dir` names the existing runtime hierarchy.
 - `state_db` names a file, not a directory.
+- An existing `state_db` is a regular file owned by the effective service UID;
+  final symlinks and special files are rejected, and its mode is set to `0600`.
 - The configured and resolved `runtime_dir`, the `state_db` parent, and every
   ancestor back to `/` are owned by root and are not group- or world-writable.
   Root-controlled symlinks are allowed; preflight validates both the path that

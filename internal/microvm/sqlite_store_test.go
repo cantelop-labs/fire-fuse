@@ -106,6 +106,77 @@ func TestOpenSQLiteStoreRejectsInvalidPath(t *testing.T) {
 	}
 }
 
+func TestOpenSQLiteStoreRejectsSymlink(t *testing.T) {
+	directory := t.TempDir()
+	target := filepath.Join(directory, "target.db")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "state.db")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenSQLiteStore(path)
+	if store != nil {
+		_ = store.Close()
+		t.Fatal("OpenSQLiteStore() returned a store for a symlink")
+	}
+	if !errors.Is(err, ErrUnsafeSQLiteFile) {
+		t.Fatalf("OpenSQLiteStore() error = %v, want ErrUnsafeSQLiteFile", err)
+	}
+}
+
+func TestPrepareSQLiteStateFileSecuresPermissions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	if err := os.WriteFile(path, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := prepareSQLiteStateFile(path); err != nil {
+		t.Fatalf("prepareSQLiteStateFile() error = %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("state database mode = %04o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestValidateSQLiteStateFileRejectsNonRegularFile(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = reader.Close()
+		_ = writer.Close()
+	})
+
+	if err := validateSQLiteStateFile(reader, uint32(os.Geteuid())); !errors.Is(err, ErrUnsafeSQLiteFile) {
+		t.Fatalf("validateSQLiteStateFile() error = %v, want ErrUnsafeSQLiteFile", err)
+	}
+}
+
+func TestValidateSQLiteStateFileRejectsWrongOwner(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	wrongUID := uint32(os.Geteuid()) + 1
+	if err := validateSQLiteStateFile(file, wrongUID); !errors.Is(err, ErrUnsafeSQLiteFile) {
+		t.Fatalf("validateSQLiteStateFile() error = %v, want ErrUnsafeSQLiteFile", err)
+	}
+}
+
 func TestOpenSQLiteStoreRejectsFutureSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	db, err := sql.Open("sqlite", path)
