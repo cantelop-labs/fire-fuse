@@ -41,6 +41,13 @@ Inspect the current standard catalog and exact distribution strings:
 ./deploy/hetzner/robot-server.sh products | jq .
 ```
 
+List the SSH keys already registered with Robot and select the fingerprint that
+should be installed for root access:
+
+```sh
+./deploy/hetzner/robot-server.sh keys | jq .
+```
+
 Prepare an order. It is a Robot API validation request until `--execute` is
 present:
 

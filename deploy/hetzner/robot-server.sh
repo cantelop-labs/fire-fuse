@@ -5,6 +5,7 @@ usage() {
   printf '%s\n' \
     'Usage:' \
     '  robot-server.sh products [PRODUCT_ID]' \
+    '  robot-server.sh keys' \
     '  robot-server.sh order [--execute]' \
     '  robot-server.sh order-status TRANSACTION_ID' \
     '  robot-server.sh cancel SERVER_NUMBER [--execute]' \
@@ -66,6 +67,10 @@ curl_robot() {
 }
 
 case "${command_name}" in
+  keys)
+    [[ $# -eq 0 ]] || fail 'keys accepts no arguments'
+    curl_robot "${base_url}/key"
+    ;;
   products)
     [[ $# -le 1 ]] || fail 'products accepts at most one product ID'
     if [[ $# -eq 1 ]]; then
