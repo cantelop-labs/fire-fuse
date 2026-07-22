@@ -41,7 +41,10 @@ sudo --preserve-env=PATH env \
 The integration configuration uses the normal strict schema to select binaries,
 jailer identity, networking, and boot artifacts. The harness replaces its
 runtime and SQLite paths with a short isolated directory beneath `/tmp`, checks
-the complete host preflight contract, and removes the directory afterward.
+the complete host preflight contract, and removes the directory afterward. Its
+lifecycle test starts one 1-vCPU, 128-MiB microVM through the production
+supervisor, verifies its durable process, jail, TAP, and firewall ownership,
+terminates it, and checks that no owned host resources remain.
 
 The server listens on `127.0.0.1:8080` by default. Its first endpoint reports
 whether the HTTP process is alive:
