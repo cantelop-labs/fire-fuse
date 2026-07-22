@@ -1,13 +1,16 @@
 # Security and ownership audit
 
-This audit covers fire-fuse commit `463d32c` and the trust boundaries relevant
-to running the service as root on one Linux host. It reviews API exposure,
-configuration and path handling, lifecycle persistence, PID reuse, jail and
-network ownership, recovery cleanup, logging, and the packaged systemd unit.
+The original audit covered fire-fuse commit `463d32c`. A source-level follow-up
+at commit `cc582b6` rechecked every finding after remediation. Both reviews
+cover the trust boundaries relevant to running the service as root on one Linux
+host: API exposure, configuration and path handling, lifecycle persistence,
+PID reuse, jail and network ownership, recovery cleanup, logging, and the
+packaged systemd unit.
 
-The review was source-based. Unit, race, vet, and Linux cross-build checks had
-passed at the audited commit, but the systemd unit and real Firecracker lifecycle
-have not yet been exercised on the target Linux/KVM host.
+The reviews were source-based. At the follow-up commit, the full unit suite,
+race suite, vet, Linux AMD64 cross-build, and Linux-only integration-test
+cross-compilation passed. The systemd unit and real Firecracker lifecycle have
+not yet been exercised on the target Linux/KVM host.
 
 ## Result
 
@@ -15,23 +18,24 @@ No critical remote vulnerability was found. The loopback-only API, strict
 lifecycle records, pidfd-based recovery, and fail-closed orphan detection form a
 sound minimal design.
 
-The audit is not yet clean. Two ownership boundaries need code changes before
-Milestone 3 is complete:
-
-1. TAP deletion must verify the interface alias before deleting the derived
-   name.
-2. Privileged input and state paths must be proven to reside in trusted host
-   filesystem hierarchies, rather than merely being absolute and usable.
-
-The target-host systemd/KVM verification is also still required. The remaining
-lower-severity items are documented below as hardening work or explicitly
-accepted constraints.
+All actionable source-level findings are resolved for the initial single-host
+scope, and the follow-up found no new critical, high, or medium source finding.
+FFSA-004 remains an explicitly accepted minimal-orchestrator constraint rather
+than an untracked defect. FFSA-005 is still open because it requires execution
+on the supported Linux/systemd/KVM host; source inspection or cross-compilation
+cannot close that evidence gap.
 
 ## Findings
+
+Each finding description preserves the condition observed at the original
+`463d32c` baseline. Its status and the follow-up evidence below describe the
+current implementation.
 
 ### FFSA-001: TAP cleanup does not verify positive ownership
 
 **Severity:** medium
+
+**Status:** resolved by `ad25bda`
 
 `network.TAPManager.Delete` derives a deterministic TAP name from the VM ID and
 immediately runs `ip link delete`. It does not read and validate the
@@ -55,6 +59,9 @@ installed.
 
 **Severity:** high when an unprivileged account can write a configured parent;
 otherwise configuration hardening
+
+**Status:** resolved by `1c996bf`, `8212209`, `1d6a53c`, `539401e`, and
+`917698a`
 
 Configuration validation requires clean absolute paths. Preflight then uses
 `os.Stat`, `os.Open`, and a runtime-directory write probe. These checks follow
@@ -96,6 +103,8 @@ indiscriminately.
 
 **Severity:** low
 
+**Status:** resolved by `cc582b6`
+
 The HTTP server sets `ReadHeaderTimeout`, and machine creation limits request
 bodies to 1 MiB, but no server or per-body read deadline bounds a client that
 sends the body slowly. Because the listener is restricted to numeric loopback
@@ -110,6 +119,8 @@ not set a generic write deadline shorter than the configured lifecycle timeout.
 
 **Severity:** low; accepted minimal-orchestrator constraint
 
+**Status:** accepted for the initial single-tenant host scope
+
 All VMs use the configured `jailer_uid` and `jailer_gid`. The jailer still
 provides chroot, namespaces, cgroups, seccomp, and privilege dropping, but a
 unique UID/GID per VM would add another host isolation boundary. Allocating and
@@ -123,6 +134,8 @@ service becomes multi-tenant.
 ### FFSA-005: packaged hardening is not target-host verified
 
 **Severity:** verification gap
+
+**Status:** open; requires the target-host acceptance run below
 
 The unit intentionally retains real root, namespace operations, writable cgroup
 access, and the capabilities needed by the jailer and network setup. Its device
@@ -186,11 +199,72 @@ and
 guidance: the jailer is a privileged boundary, and the directories containing
 its binaries and chroot resources must not be writable by unprivileged users.
 
-## Remediation order
+## Follow-up verification evidence
 
-1. Fix FFSA-001 with alias-verified TAP deletion and focused rollback tests.
-2. Fix FFSA-002 in small changes: first runtime/state hierarchy protection, then
-   executable, image, and configuration trust checks.
-3. Address FFSA-003 with HTTP deadline tests.
-4. Complete FFSA-005 using the real Linux/KVM integration host.
-5. Re-run this audit and decide whether FFSA-004 remains an accepted constraint.
+### FFSA-001
+
+Lifecycle TAP deletion now reads the interface alias and requires the exact
+`fire-fuse:<vm-id>` value before invoking `ip link delete`. A missing interface
+is idempotent success; an unreadable or mismatched alias fails without issuing a
+delete command. Creation rollback has a separate private deletion path because
+alias installation can itself be the failed operation. Tests cover all four
+boundaries.
+
+### FFSA-002
+
+The shared host-path validator checks both the configured path hierarchy and
+the resolved target hierarchy. Directories must be root-owned and not
+group/world-writable. Executables, boot images, and configuration must resolve
+to root-owned, regular, non-writable files. Root-controlled symlinks are
+allowed, but a symlink beneath an unsafe parent is rejected.
+
+Runtime-directory trust is established before the create/chown probe runs. The
+SQLite parent receives the same trust check; the final database file is opened
+with `O_NOFOLLOW`, validated by descriptor as regular and owned by the effective
+service UID, and set to mode `0600`. Configuration trust is established before
+strict JSON decoding. The privileged service and real-host integration harness
+both use trusted configuration loading.
+
+### FFSA-003
+
+The required `http_request_read` duration configures `http.Server.ReadTimeout`,
+bounding headers and request bodies. The required `http_idle` duration bounds
+inactive keep-alive connections. The existing shorter header timeout remains.
+`WriteTimeout` deliberately remains zero so a synchronous create response is
+governed by the configured VM startup deadline rather than an unrelated shorter
+server deadline. Configuration and server-construction tests verify these
+properties.
+
+## Target-host acceptance checklist
+
+Run this checklist on the supported Linux host with KVM, systemd, Firecracker,
+jailer, `ip`, `iptables`, and known-good kernel/rootfs fixtures. Record the OS,
+kernel, systemd, Firecracker, and jailer versions with the results.
+
+1. Install the binary, unit, root-owned configuration, and boot images using
+   `docs/systemd.md`. Include `http_request_read` and `http_idle` in the strict
+   configuration.
+2. Run `sudo systemd-analyze verify fire-fuse.service`; require zero errors.
+3. Run `sudo systemd-analyze security fire-fuse.service`; retain the report and
+   review every exposure rather than treating its numeric score as pass/fail.
+4. Run the real integration suite from `README.md`; require boot, terminate,
+   restart recovery, and process-crash tests to pass.
+5. Start the packaged unit and require both `/healthz` and `/readyz` to return
+   HTTP 200 on loopback.
+6. Create a VM through the HTTP API, observe `running`, terminate it, and verify
+   its Firecracker process, jail, TAP, and exact tagged firewall rules are gone.
+7. Create another VM, run
+   `sudo systemctl kill --kill-whom=main --signal=SIGKILL fire-fuse.service`,
+   allow `Restart=on-failure` to restart it, and require startup recovery to
+   remove the interrupted process and all recorded resources before readiness
+   returns.
+8. Stop the unit normally and require a zero service result, no remaining unit
+   processes, no fire-fuse-owned host resources, and no cleanup error in the
+   journal.
+9. Inspect the journal for systemd sandbox or permission denials affecting
+   jailer setup, KVM/TUN access, cgroups, TAP setup, iptables, shutdown, or
+   recovery.
+
+FFSA-005 is closed only after this checklist passes on the actual deployment
+target. If a hardening directive blocks a required operation, adjust the
+narrowest directive and repeat the complete lifecycle and restart checks.
