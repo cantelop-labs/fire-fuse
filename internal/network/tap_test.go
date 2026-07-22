@@ -82,6 +82,19 @@ func TestIsManagedTAPName(t *testing.T) {
 	}
 }
 
+func TestTAPAlias(t *testing.T) {
+	alias, err := TAPAlias("vm-test")
+	if err != nil {
+		t.Fatalf("TAPAlias() error = %v", err)
+	}
+	if alias != "fire-fuse:vm-test" {
+		t.Errorf("TAPAlias() = %q, want fire-fuse:vm-test", alias)
+	}
+	if _, err := TAPAlias("../vm"); !errors.Is(err, ErrInvalidVMID) {
+		t.Errorf("TAPAlias() error = %v, want ErrInvalidVMID", err)
+	}
+}
+
 func TestTAPManagerCreateAndDelete(t *testing.T) {
 	runner := &scriptedRunner{}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
@@ -100,6 +113,7 @@ func TestTAPManagerCreateAndDelete(t *testing.T) {
 			name: "/usr/sbin/ip",
 			args: []string{"tuntap", "add", "dev", name, "mode", "tap", "user", "1000", "group", "1001"},
 		},
+		{name: "/usr/sbin/ip", args: []string{"link", "set", "dev", name, "alias", "fire-fuse:vm-test"}},
 		{name: "/usr/sbin/ip", args: []string{"addr", "add", "172.16.0.1/30", "dev", name}},
 		{name: "/usr/sbin/ip", args: []string{"link", "set", "dev", name, "up"}},
 		{name: "/usr/sbin/ip", args: []string{"link", "delete", "dev", name}},
@@ -109,9 +123,26 @@ func TestTAPManagerCreateAndDelete(t *testing.T) {
 	}
 }
 
+func TestTAPManagerRollsBackFailedOwnershipMarker(t *testing.T) {
+	aliasErr := errors.New("alias setup failed")
+	runner := &scriptedRunner{errors: []error{nil, aliasErr, nil}}
+	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
+	if err != nil {
+		t.Fatalf("newTAPManager() error = %v", err)
+	}
+
+	_, err = manager.Create(context.Background(), "vm-test", testHostAddress(), 1000, 1000)
+	if !errors.Is(err, aliasErr) {
+		t.Fatalf("Create() error = %v, want alias error", err)
+	}
+	if len(runner.calls) != 3 || runner.calls[2].args[1] != "delete" {
+		t.Errorf("rollback commands = %#v, want link delete", runner.calls)
+	}
+}
+
 func TestTAPManagerRollsBackFailedAddressSetup(t *testing.T) {
 	addressErr := errors.New("address setup failed")
-	runner := &scriptedRunner{errors: []error{nil, addressErr, nil}}
+	runner := &scriptedRunner{errors: []error{nil, nil, addressErr, nil}}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
@@ -121,14 +152,14 @@ func TestTAPManagerRollsBackFailedAddressSetup(t *testing.T) {
 	if !errors.Is(err, addressErr) {
 		t.Fatalf("Create() error = %v, want address error", err)
 	}
-	if len(runner.calls) != 3 || runner.calls[2].args[1] != "delete" {
+	if len(runner.calls) != 4 || runner.calls[3].args[1] != "delete" {
 		t.Errorf("rollback commands = %#v, want link delete", runner.calls)
 	}
 }
 
 func TestTAPManagerRollsBackFailedLinkSetup(t *testing.T) {
 	linkErr := errors.New("link setup failed")
-	runner := &scriptedRunner{errors: []error{nil, nil, linkErr, nil}}
+	runner := &scriptedRunner{errors: []error{nil, nil, nil, linkErr, nil}}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
@@ -138,7 +169,7 @@ func TestTAPManagerRollsBackFailedLinkSetup(t *testing.T) {
 	if !errors.Is(err, linkErr) {
 		t.Fatalf("Create() error = %v, want link error", err)
 	}
-	if len(runner.calls) != 4 || runner.calls[3].args[1] != "delete" {
+	if len(runner.calls) != 5 || runner.calls[4].args[1] != "delete" {
 		t.Errorf("rollback commands = %#v, want link delete", runner.calls)
 	}
 }
@@ -146,7 +177,7 @@ func TestTAPManagerRollsBackFailedLinkSetup(t *testing.T) {
 func TestTAPManagerReportsRollbackFailure(t *testing.T) {
 	linkErr := errors.New("link setup failed")
 	cleanupErr := errors.New("delete failed")
-	runner := &scriptedRunner{errors: []error{nil, nil, linkErr, cleanupErr}}
+	runner := &scriptedRunner{errors: []error{nil, nil, nil, linkErr, cleanupErr}}
 	manager, err := newTAPManager("/usr/sbin/ip", runner.run)
 	if err != nil {
 		t.Fatalf("newTAPManager() error = %v", err)
@@ -169,9 +200,11 @@ func TestTAPManagerRollbackSurvivesRequestCancellation(t *testing.T) {
 		case 2:
 			return nil
 		case 3:
+			return nil
+		case 4:
 			cancel()
 			return context.Canceled
-		case 4:
+		case 5:
 			if err := commandCtx.Err(); err != nil {
 				t.Errorf("rollback context error = %v, want active cleanup context", err)
 			}
@@ -189,8 +222,8 @@ func TestTAPManagerRollbackSurvivesRequestCancellation(t *testing.T) {
 	if _, err := manager.Create(ctx, "vm-test", testHostAddress(), 1000, 1000); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Create() error = %v, want context.Canceled", err)
 	}
-	if calls != 4 {
-		t.Errorf("command calls = %d, want 4", calls)
+	if calls != 5 {
+		t.Errorf("command calls = %d, want 5", calls)
 	}
 }
 

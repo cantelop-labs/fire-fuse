@@ -21,6 +21,7 @@ import (
 const (
 	linuxInterfaceNameMax = 15
 	tapNamePrefix         = "ff"
+	tapAliasPrefix        = "fire-fuse:"
 	tapRollbackTimeout    = 5 * time.Second
 )
 
@@ -76,6 +77,14 @@ func IsManagedTAPName(name string) bool {
 	return managedTAPPattern.MatchString(name)
 }
 
+// TAPAlias returns the positive ownership marker for one validated VM ID.
+func TAPAlias(vmID string) (string, error) {
+	if !vmIDPattern.MatchString(vmID) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidVMID, vmID)
+	}
+	return tapAliasPrefix + vmID, nil
+}
+
 // Create creates an owned TAP device, assigns its host address, and brings it up.
 func (m *TAPManager) Create(
 	ctx context.Context,
@@ -93,6 +102,10 @@ func (m *TAPManager) Create(
 	if uid < 1 || gid < 1 {
 		return "", fmt.Errorf("%w: TAP owner must use a non-root UID and GID", ErrInvalidTAPConfig)
 	}
+	alias, err := TAPAlias(vmID)
+	if err != nil {
+		return "", err
+	}
 
 	if err := m.run(
 		ctx,
@@ -101,6 +114,9 @@ func (m *TAPManager) Create(
 		"user", strconv.Itoa(uid), "group", strconv.Itoa(gid),
 	); err != nil {
 		return "", fmt.Errorf("create TAP %s: %w", name, err)
+	}
+	if err := m.run(ctx, m.ipBin, "link", "set", "dev", name, "alias", alias); err != nil {
+		return "", m.rollbackCreate(ctx, vmID, fmt.Errorf("mark TAP %s ownership: %w", name, err))
 	}
 	if err := m.run(ctx, m.ipBin, "addr", "add", hostAddress.String(), "dev", name); err != nil {
 		return "", m.rollbackCreate(ctx, vmID, fmt.Errorf("assign address to TAP %s: %w", name, err))
