@@ -93,6 +93,10 @@ and private IPv4 pool used for networking.
 Configuration decoding is strict, and all paths must be absolute. Profile names
 are the only boot-artifact selector exposed to API callers.
 
+The SQLite store holds a non-blocking exclusive lock in a sibling `.lock` file
+for its entire lifetime. A second fire-fuse process using the same state path
+fails before opening the database or managing host resources.
+
 The required `limits` object declares host-wide ceilings for active VMs, total
 vCPUs, total memory, and concurrent starts. Values are validated at startup and
 enforced before a lifecycle record reserves capacity. Concurrent starts wait on

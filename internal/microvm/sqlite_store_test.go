@@ -62,6 +62,42 @@ func TestOpenSQLiteStoreReopensCurrentSchema(t *testing.T) {
 	}
 }
 
+func TestOpenSQLiteStoreHoldsLifetimeProcessLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	first, err := OpenSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("first OpenSQLiteStore() error = %v", err)
+	}
+
+	second, err := OpenSQLiteStore(path)
+	if second != nil {
+		_ = second.Close()
+		t.Fatal("second OpenSQLiteStore() returned a store while first owns the lock")
+	}
+	if !errors.Is(err, ErrSQLiteStoreLocked) {
+		t.Fatalf("second OpenSQLiteStore() error = %v, want ErrSQLiteStoreLocked", err)
+	}
+
+	lockInfo, err := os.Stat(path + ".lock")
+	if err != nil {
+		t.Fatalf("stat state lock: %v", err)
+	}
+	if lockInfo.Mode().Perm()&0o077 != 0 {
+		t.Errorf("state lock permissions = %o, want no group or other access", lockInfo.Mode().Perm())
+	}
+
+	if err := first.Close(); err != nil {
+		t.Fatalf("first Close() error = %v", err)
+	}
+	third, err := OpenSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore() after release error = %v", err)
+	}
+	if err := third.Close(); err != nil {
+		t.Fatalf("third Close() error = %v", err)
+	}
+}
+
 func TestOpenSQLiteStoreRejectsInvalidPath(t *testing.T) {
 	for _, path := range []string{"state.db", "/", t.TempDir() + "/../state.db"} {
 		if _, err := OpenSQLiteStore(path); !errors.Is(err, ErrInvalidSQLitePath) {

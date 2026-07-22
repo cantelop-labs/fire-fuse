@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 )
 
@@ -17,6 +18,7 @@ const sqliteSchemaVersion = 1
 
 var (
 	ErrInvalidSQLitePath       = errors.New("invalid SQLite state path")
+	ErrSQLiteStoreLocked       = errors.New("SQLite state store is already owned by another process")
 	ErrUnsupportedSQLiteSchema = errors.New("unsupported SQLite state schema")
 )
 
@@ -33,7 +35,8 @@ PRAGMA user_version = 1;
 // connection makes connection-scoped PRAGMAs deterministic and is sufficient
 // for fire-fuse's single-host lifecycle workload.
 type SQLiteStore struct {
-	db *sql.DB
+	db       *sql.DB
+	lockFile *os.File
 }
 
 var _ Store = (*SQLiteStore)(nil)
@@ -43,40 +46,119 @@ func OpenSQLiteStore(path string) (*SQLiteStore, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == string(filepath.Separator) {
 		return nil, fmt.Errorf("%w: must be a clean absolute file path", ErrInvalidSQLitePath)
 	}
+	lockFile, err := acquireSQLiteStoreLock(path + ".lock")
+	if err != nil {
+		return nil, err
+	}
 
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("create SQLite state file: %w", err)
+		return nil, errors.Join(
+			fmt.Errorf("create SQLite state file: %w", err),
+			releaseSQLiteStoreLock(lockFile),
+		)
 	}
 	if err := file.Chmod(0o600); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("secure SQLite state file: %w", err)
+		return nil, errors.Join(
+			fmt.Errorf("secure SQLite state file: %w", err),
+			releaseSQLiteStoreLock(lockFile),
+		)
 	}
 	if err := file.Close(); err != nil {
-		return nil, fmt.Errorf("close SQLite state file: %w", err)
+		return nil, errors.Join(
+			fmt.Errorf("close SQLite state file: %w", err),
+			releaseSQLiteStoreLock(lockFile),
+		)
 	}
 
 	dsn := (&url.URL{Scheme: "file", Path: path}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open SQLite state database: %w", err)
+		return nil, errors.Join(
+			fmt.Errorf("open SQLite state database: %w", err),
+			releaseSQLiteStoreLock(lockFile),
+		)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
 	if err := initializeSQLite(context.Background(), db); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, errors.Join(err, releaseSQLiteStoreLock(lockFile))
 	}
-	return &SQLiteStore{db: db}, nil
+	return &SQLiteStore{db: db, lockFile: lockFile}, nil
 }
 
-// Close releases the database connection.
+// Close releases the database connection and lifetime process lock.
 func (s *SQLiteStore) Close() error {
-	if s == nil || s.db == nil {
+	if s == nil {
 		return nil
 	}
-	return s.db.Close()
+	var closeErrors []error
+	if s.db != nil {
+		closeErrors = append(closeErrors, s.db.Close())
+		s.db = nil
+	}
+	if s.lockFile != nil {
+		closeErrors = append(closeErrors, releaseSQLiteStoreLock(s.lockFile))
+		s.lockFile = nil
+	}
+	return errors.Join(closeErrors...)
+}
+
+func acquireSQLiteStoreLock(path string) (*os.File, error) {
+	fd, err := unix.Open(
+		path,
+		unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW,
+		0o600,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite state lock: %w", err)
+	}
+	lockFile := os.NewFile(uintptr(fd), path)
+	if lockFile == nil {
+		_ = unix.Close(fd)
+		return nil, errors.New("open SQLite state lock: create file handle")
+	}
+	fail := func(err error) (*os.File, error) {
+		return nil, errors.Join(err, lockFile.Close())
+	}
+
+	info, err := lockFile.Stat()
+	if err != nil {
+		return fail(fmt.Errorf("inspect SQLite state lock: %w", err))
+	}
+	if !info.Mode().IsRegular() {
+		return fail(errors.New("SQLite state lock is not a regular file"))
+	}
+	if err := lockFile.Chmod(0o600); err != nil {
+		return fail(fmt.Errorf("secure SQLite state lock: %w", err))
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+			return fail(ErrSQLiteStoreLocked)
+		}
+		return fail(fmt.Errorf("lock SQLite state store: %w", err))
+	}
+	return lockFile, nil
+}
+
+func releaseSQLiteStoreLock(lockFile *os.File) error {
+	if lockFile == nil {
+		return nil
+	}
+	return errors.Join(
+		wrapSQLiteUnlockError(unix.Flock(int(lockFile.Fd()), unix.LOCK_UN)),
+		lockFile.Close(),
+	)
+}
+
+func wrapSQLiteUnlockError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("unlock SQLite state store: %w", err)
 }
 
 // Create inserts one validated microVM record.
