@@ -281,8 +281,39 @@ func TestSupervisorStartAndStop(t *testing.T) {
 	if launched != 1 {
 		t.Errorf("second Start() launched another process; count = %d", launched)
 	}
-	if err := supervisor.Stop(context.Background(), machine, discardRuntimeCheckpoint); err != nil {
+	var releaseCheckpoints []microvm.RuntimeOwnership
+	if err := supervisor.Stop(context.Background(), machine, func(ownership microvm.RuntimeOwnership) error {
+		releaseCheckpoints = append(releaseCheckpoints, ownership)
+		return nil
+	}); err != nil {
 		t.Fatalf("Stop() error = %v", err)
+	}
+	wantReleaseCheckpoints := []microvm.RuntimeOwnership{
+		{
+			JailPrepared:      true,
+			AddressAllocated:  true,
+			TAPCreated:        true,
+			ForwardingApplied: true,
+			TAPName:           "ff0123456789abc",
+			Network:           networkAssignment,
+		},
+		{
+			JailPrepared:     true,
+			AddressAllocated: true,
+			TAPCreated:       true,
+			TAPName:          "ff0123456789abc",
+			Network:          networkAssignment,
+		},
+		{
+			JailPrepared:     true,
+			AddressAllocated: true,
+			Network:          networkAssignment,
+		},
+		{JailPrepared: true},
+		{},
+	}
+	if !reflect.DeepEqual(releaseCheckpoints, wantReleaseCheckpoints) {
+		t.Errorf("release checkpoints = %#v, want %#v", releaseCheckpoints, wantReleaseCheckpoints)
 	}
 	if process.stopCalls != 1 || cleaned != 1 || allocated != 1 || tapCreated != 1 ||
 		forwardingApplied != 1 || forwardingRemoved != 1 || tapDeleted != 1 || released != 1 {
@@ -592,6 +623,78 @@ func TestSupervisorDoesNotReleaseAddressUntilTAPIsDeleted(t *testing.T) {
 	}
 	if deleteCalls != 2 || releaseCalls != 1 {
 		t.Errorf("delete/release calls = %d/%d, want 2/1", deleteCalls, releaseCalls)
+	}
+}
+
+func TestSupervisorCleanupRetriesAfterCheckpointFailure(t *testing.T) {
+	checkpointErr := errors.New("state store unavailable")
+	var removeCalls, deleteCalls, releaseCalls, cleanupCalls int
+	supervisor := newSupervisor(testConfig(), dependencies{
+		cleanup: func(firecracker.JailLayout) error {
+			cleanupCalls++
+			return nil
+		},
+		network: &networkDependencies{
+			removeForwarding: func(context.Context, string, network.Allocation) error {
+				removeCalls++
+				return nil
+			},
+			deleteTAP: func(context.Context, string) error {
+				deleteCalls++
+				return nil
+			},
+			release: func(string) error {
+				releaseCalls++
+				return nil
+			},
+		},
+	})
+	owned := &instance{
+		jailPrepared: true,
+		network: &instanceNetwork{
+			addressAllocated: true,
+			tapOwned:         true,
+			forwardingOwned:  true,
+			tapName:          "ff0123456789abc",
+			allocation:       testAllocation(),
+		},
+	}
+
+	err := supervisor.cleanupInstance(
+		context.Background(),
+		testMachine().ID,
+		owned,
+		func(microvm.RuntimeOwnership) error { return checkpointErr },
+	)
+	if !errors.Is(err, checkpointErr) {
+		t.Fatalf("first cleanup error = %v, want checkpoint error", err)
+	}
+	if removeCalls != 1 || deleteCalls != 0 || releaseCalls != 0 || cleanupCalls != 0 {
+		t.Fatalf(
+			"first cleanup calls remove/delete/release/jail = %d/%d/%d/%d, want 1/0/0/0",
+			removeCalls, deleteCalls, releaseCalls, cleanupCalls,
+		)
+	}
+	if !owned.network.forwardingOwned {
+		t.Fatal("forwarding ownership was not restored after checkpoint failure")
+	}
+
+	if err := supervisor.cleanupInstance(
+		context.Background(),
+		testMachine().ID,
+		owned,
+		discardRuntimeCheckpoint,
+	); err != nil {
+		t.Fatalf("second cleanup error = %v", err)
+	}
+	if removeCalls != 2 || deleteCalls != 1 || releaseCalls != 1 || cleanupCalls != 1 {
+		t.Errorf(
+			"retry cleanup calls remove/delete/release/jail = %d/%d/%d/%d, want 2/1/1/1",
+			removeCalls, deleteCalls, releaseCalls, cleanupCalls,
+		)
+	}
+	if runtimeOwnership(owned) != (microvm.RuntimeOwnership{}) {
+		t.Errorf("ownership after retry = %#v, want empty", runtimeOwnership(owned))
 	}
 }
 
