@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -57,7 +56,6 @@ func check(
 		chown,
 		checkTrustedDirectory,
 	))
-	checks = append(checks, checkTrustedDirectory("state_db parent", filepath.Dir(cfg.StateDB)))
 
 	profileNames := make([]string, 0, len(cfg.Profiles))
 	for name := range cfg.Profiles {

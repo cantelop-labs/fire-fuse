@@ -91,7 +91,6 @@ install -d -m 0750 /etc/fire-fuse
 install -d -m 0755 /usr/local/lib/fire-fuse
 install -d -m 0750 /var/lib/fire-fuse/images
 install -d -m 0750 /var/lib/fire-fuse/runtime
-install -d -m 0750 /var/lib/fire-fuse/state
 
 install -m 0755 "${fire_fuse_source}" /usr/local/bin/fire-fuse
 install -m 0755 "${integration_source}" /usr/local/bin/fire-fuse-integration

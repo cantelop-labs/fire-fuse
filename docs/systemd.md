@@ -54,7 +54,7 @@ sudo journalctl -u fire-fuse.service -f
 
 `KillMode=mixed` is essential for ownership safety. systemd sends the initial
 SIGTERM only to the fire-fuse main process, allowing it to drain HTTP work,
-terminate Firecracker, checkpoint each released resource, and close SQLite. If
+terminate Firecracker, checkpoint cleanup, and release the state lock. If
 the main process has not completed within `TimeoutStopSec=2min`, systemd sends
 SIGKILL to every process left in the unit cgroup. This follows the
 [`KillMode=mixed` contract](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html#KillMode=).

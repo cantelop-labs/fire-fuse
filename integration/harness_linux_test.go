@@ -2,7 +2,6 @@ package integration
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stepandel/fire-fuse/internal/config"
@@ -69,7 +68,6 @@ func newHarness(t *testing.T) harness {
 		}
 	})
 	cfg.RuntimeDir = runtimeDir
-	cfg.StateDB = filepath.Join(runtimeDir, "state.db")
 	cfg.Profiles = map[string]config.Profile{profileName: profile}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("validate isolated integration configuration: %v", err)

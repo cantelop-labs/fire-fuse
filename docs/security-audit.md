@@ -27,9 +27,10 @@ untracked defect. The target-host run closes FFSA-005.
 
 ## Findings
 
-Each finding description preserves the condition observed at the original
-`463d32c` baseline. Its status and the follow-up evidence below describe the
-current implementation.
+Each finding describes the original `463d32c` baseline. The status and evidence
+below apply to the audited commits. The later switch from SQLite to host-side
+JSON records falls outside this audit. See [operations](operations.md#suggested-filesystem-layout)
+for the current storage layout.
 
 ### FFSA-001: TAP cleanup does not verify positive ownership
 

@@ -37,7 +37,7 @@ paths:
       tags: [service]
       operationId: getReadiness
       summary: Check host readiness
-      description: Reruns the host preflight checks required for lifecycle work.
+      description: Checks host prerequisites and whether the lifecycle store can continue operating.
       responses:
         "200":
           description: Host prerequisites are available.

@@ -986,7 +986,6 @@ func testConfig() config.Config {
 		JailerUID:      1000,
 		JailerGID:      1001,
 		RuntimeDir:     "/runtime",
-		StateDB:        "/runtime/state.db",
 		Network: config.NetworkConfig{
 			IPBin:       "/usr/sbin/ip",
 			IPTablesBin: "/usr/sbin/iptables",

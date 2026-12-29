@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"context"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -85,8 +84,8 @@ func TestSupervisorRecoversEveryDurableCheckpointBoundary(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			statePath := filepath.Join(t.TempDir(), "state.db")
-			store, err := microvm.OpenSQLiteStore(statePath)
+			statePath := t.TempDir()
+			store, err := microvm.OpenFileStore(statePath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,7 +99,7 @@ func TestSupervisorRecoversEveryDurableCheckpointBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			store, err = microvm.OpenSQLiteStore(statePath)
+			store, err = microvm.OpenFileStore(statePath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +163,7 @@ func TestSupervisorRecoversEveryDurableCheckpointBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			reopened, err := microvm.OpenSQLiteStore(statePath)
+			reopened, err := microvm.OpenFileStore(statePath)
 			if err != nil {
 				t.Fatal(err)
 			}

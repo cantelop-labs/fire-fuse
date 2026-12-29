@@ -48,22 +48,22 @@ func main() {
 		logger.Error("could not construct Firecracker supervisor", "error", err)
 		os.Exit(1)
 	}
-	store, err := microvm.OpenSQLiteStore(cfg.StateDB)
+	store, err := microvm.OpenFileStore(cfg.RuntimeDir)
 	if err != nil {
-		logger.Error("could not open lifecycle state database", "path", cfg.StateDB, "error", err)
+		logger.Error("could not open lifecycle state", "runtime_dir", cfg.RuntimeDir, "error", err)
 		os.Exit(1)
 	}
 	if err := recovery.Reconcile(context.Background(), store, runtimeSupervisor, time.Now); err != nil {
 		logger.Error("could not recover persisted microVM runtimes", "error", err)
 		if closeErr := store.Close(); closeErr != nil {
-			logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", closeErr)
+			logger.Error("could not close lifecycle state", "runtime_dir", cfg.RuntimeDir, "error", closeErr)
 		}
 		os.Exit(1)
 	}
 	if err := recovery.CheckForOrphans(store, runtimeSupervisor); err != nil {
 		logger.Error("orphaned host resources prevent startup", "error", err)
 		if closeErr := store.Close(); closeErr != nil {
-			logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", closeErr)
+			logger.Error("could not close lifecycle state", "runtime_dir", cfg.RuntimeDir, "error", closeErr)
 		}
 		os.Exit(1)
 	}
@@ -76,14 +76,14 @@ func main() {
 	if err != nil {
 		logger.Error("could not configure lifecycle admission", "error", err)
 		if closeErr := store.Close(); closeErr != nil {
-			logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", closeErr)
+			logger.Error("could not close lifecycle state", "runtime_dir", cfg.RuntimeDir, "error", closeErr)
 		}
 		os.Exit(1)
 	}
 	server := newHTTPServer(
 		*listenAddress,
 		httpapi.NewHandlerWithReadinessAndLogger(lifecycle, func() error {
-			return preflight.Check(cfg)
+			return errors.Join(store.Ready(), preflight.Check(cfg))
 		}, logger),
 		cfg.Timeouts,
 	)
@@ -123,7 +123,7 @@ func main() {
 		shutdownFailed = true
 	}
 	if err := store.Close(); err != nil {
-		logger.Error("could not close lifecycle state database", "path", cfg.StateDB, "error", err)
+		logger.Error("could not close lifecycle state", "runtime_dir", cfg.RuntimeDir, "error", err)
 		shutdownFailed = true
 	}
 	if shutdownFailed {

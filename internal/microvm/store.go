@@ -25,48 +25,73 @@ type Store interface {
 	Fail(id string, failure Failure, at time.Time) (Machine, error)
 }
 
-// MemoryStore keeps microVM state in process memory.
-//
-// It is suitable for isolated lifecycle tests. Production uses SQLiteStore so
-// state survives fire-fuse process exits.
-type MemoryStore struct {
+// MemoryStore keeps lifecycle state in memory for isolated tests.
+type MemoryStore struct{ machineStore }
+
+// Both stores use the same state machine. Persist a mutation while holding mu
+// and publish it to readers only after the write succeeds.
+type machineStore struct {
 	mu       sync.RWMutex
 	machines map[string]Machine
+	persist  func(Machine) error
+	err      error // closed or unable to determine the last durable state
 }
 
 // NewMemoryStore returns an empty, concurrency-safe store.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{machines: make(map[string]Machine)}
+	return &MemoryStore{machineStore{machines: make(map[string]Machine)}}
 }
 
-func (s *MemoryStore) Create(machine Machine) error {
+func (s *machineStore) saveLocked(machine Machine) (Machine, error) {
+	if s.persist != nil {
+		if err := s.persist(machine); err != nil {
+			return Machine{}, err
+		}
+	}
+	s.machines[machine.ID] = machine
+	return machine, nil
+}
+
+func (s *machineStore) Create(machine Machine) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.err != nil {
+		return s.err
+	}
 	if _, exists := s.machines[machine.ID]; exists {
 		return fmt.Errorf("%w: %s", ErrAlreadyExists, machine.ID)
 	}
 
-	s.machines[machine.ID] = machine
-	return nil
+	_, err := s.saveLocked(machine)
+	return err
 }
 
-func (s *MemoryStore) Get(id string) (Machine, error) {
+func (s *machineStore) Get(id string) (Machine, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	return s.getLocked(id)
+}
+
+func (s *machineStore) getLocked(id string) (Machine, error) {
+	if s.err != nil {
+		return Machine{}, s.err
+	}
 	machine, exists := s.machines[id]
 	if !exists {
 		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-
 	return machine, nil
 }
 
-func (s *MemoryStore) List() ([]Machine, error) {
+func (s *machineStore) List() ([]Machine, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	if s.err != nil {
+		return nil, s.err
+	}
 	machines := make([]Machine, 0, len(s.machines))
 	for _, machine := range s.machines {
 		machines = append(machines, machine)
@@ -80,7 +105,7 @@ func (s *MemoryStore) List() ([]Machine, error) {
 
 // CheckpointRuntime records partial host resource ownership without changing
 // lifecycle state or exposing a guest network assignment.
-func (s *MemoryStore) CheckpointRuntime(
+func (s *machineStore) CheckpointRuntime(
 	id string,
 	ownership RuntimeOwnership,
 	at time.Time,
@@ -92,9 +117,9 @@ func (s *MemoryStore) CheckpointRuntime(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	machine, exists := s.machines[id]
-	if !exists {
-		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	machine, err := s.getLocked(id)
+	if err != nil {
+		return Machine{}, err
 	}
 	if machine.State == StateRunning || machine.State == StateTerminated {
 		return Machine{}, fmt.Errorf(
@@ -109,13 +134,12 @@ func (s *MemoryStore) CheckpointRuntime(
 
 	machine.Runtime = ownership
 	machine.UpdatedAt = at
-	s.machines[id] = machine
-	return machine, nil
+	return s.saveLocked(machine)
 }
 
 // Activate atomically records runtime information and transitions a starting
 // microVM to running.
-func (s *MemoryStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error) {
+func (s *machineStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Machine, error) {
 	if err := runtime.Ownership.Validate(); err != nil {
 		return Machine{}, err
 	}
@@ -123,9 +147,9 @@ func (s *MemoryStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Ma
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	machine, exists := s.machines[id]
-	if !exists {
-		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	machine, err := s.getLocked(id)
+	if err != nil {
+		return Machine{}, err
 	}
 	if machine.State == StateRunning &&
 		machine.Network == runtime.Network &&
@@ -145,17 +169,16 @@ func (s *MemoryStore) Activate(id string, runtime RuntimeInfo, at time.Time) (Ma
 	machine.Network = runtime.Network
 	machine.Runtime = runtime.Ownership
 	machine.UpdatedAt = at
-	s.machines[id] = machine
-	return machine, nil
+	return s.saveLocked(machine)
 }
 
-func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, error) {
+func (s *machineStore) Transition(id string, next State, at time.Time) (Machine, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	machine, exists := s.machines[id]
-	if !exists {
-		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	machine, err := s.getLocked(id)
+	if err != nil {
+		return Machine{}, err
 	}
 	if machine.State == next {
 		return machine, nil
@@ -177,19 +200,17 @@ func (s *MemoryStore) Transition(id string, next State, at time.Time) (Machine, 
 		machine.Runtime = RuntimeOwnership{}
 	}
 	machine.UpdatedAt = at
-	s.machines[id] = machine
-
-	return machine, nil
+	return s.saveLocked(machine)
 }
 
 // Fail atomically records a failed state and its safe diagnostic metadata.
-func (s *MemoryStore) Fail(id string, failure Failure, at time.Time) (Machine, error) {
+func (s *machineStore) Fail(id string, failure Failure, at time.Time) (Machine, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	machine, exists := s.machines[id]
-	if !exists {
-		return Machine{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	machine, err := s.getLocked(id)
+	if err != nil {
+		return Machine{}, err
 	}
 	if machine.State != StateFailed && !CanTransition(machine.State, StateFailed) {
 		return Machine{}, fmt.Errorf(
@@ -206,6 +227,5 @@ func (s *MemoryStore) Fail(id string, failure Failure, at time.Time) (Machine, e
 	machine.State = StateFailed
 	machine.Failure = failure
 	machine.UpdatedAt = at
-	s.machines[id] = machine
-	return machine, nil
+	return s.saveLocked(machine)
 }

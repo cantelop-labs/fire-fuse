@@ -42,9 +42,8 @@ following before installation:
 - The filter `FORWARD` and NAT `POSTROUTING` iptables chains are available.
 - Every configured kernel and rootfs image is a readable, non-empty regular
   file.
-- The configured runtime directory already exists and is writable by the
-  orchestrator.
-- The state database's parent directory exists and is writable.
+- The runtime directory exists on a persistent local filesystem, is writable
+  by the orchestrator, and supports directory locks, atomic rename, and fsync.
 - The configured private IPv4 pool does not conflict with host, VPN, container,
   or datacenter routing.
 
@@ -65,16 +64,22 @@ The example configuration uses this layout:
 /usr/local/bin/firecracker
 /usr/local/bin/jailer
 /etc/fire-fuse/config.json
-/var/lib/fire-fuse/state.db
-/var/lib/fire-fuse/state.db.lock
+/var/lib/fire-fuse/.fire-fuse-state/<vm-id>.json
 /var/lib/fire-fuse/images/vmlinux-6.1
 /var/lib/fire-fuse/images/ubuntu-24.ext4
 /var/lib/fire-fuse/firecracker/<vm-id>/
 ```
 
-The final jail directory name includes the basename of `firecracker_bin`; it is
-therefore `firecracker` in this example. `state.db.lock` is created and retained
-by fire-fuse with mode `0600`. The database itself is also forced to `0600`.
+The jail directory uses the basename of `firecracker_bin`, here `firecracker`.
+Under `runtime_dir`, fire-fuse creates a private `.fire-fuse-state/` directory
+(mode `0700`) and one lifecycle record per VM (mode `0600`). These files
+remain on the host after the guest's writable disk and jail are removed.
+
+Each update writes and syncs `.pending`, renames it over the VM record, and
+syncs the directory. On startup, fire-fuse discards an interrupted `.pending`
+write and loads the committed records into memory. Unexpected files, invalid
+records, or a mismatch between the filename and VM ID block startup. Keep
+backups outside this directory.
 
 A conservative manual setup is:
 
@@ -103,16 +108,15 @@ Important checks include:
   group- or world-writable.
 - `jailer_uid` and `jailer_gid` are nonzero and reserved for jailed runtimes.
 - `runtime_dir` names the existing runtime hierarchy.
-- `state_db` names a file, not a directory.
-- An existing `state_db` is a regular file owned by the effective service UID;
-  final symlinks and special files are rejected, and its mode is set to `0600`.
+- The state directory and its records must be private to the service UID.
+  Symlinks, hard-linked records, and special files are rejected.
 - Firecracker, jailer, `ip`, and `iptables` resolve to root-owned regular files
   that are not group- or world-writable; their configured and resolved parent
   hierarchies satisfy the same directory policy.
 - Every profile's kernel and rootfs image satisfies the same root-owned regular
   file and trusted-parent policy before it is copied into a VM jail.
-- The configured and resolved `runtime_dir`, the `state_db` parent, and every
-  ancestor back to `/` are owned by root and are not group- or world-writable.
+- The configured and resolved `runtime_dir` and every ancestor back to `/`
+  are owned by root and are not group- or world-writable.
   Root-controlled symlinks are allowed; preflight validates both the path that
   controls each symlink and its resolved directory hierarchy.
 - `network.address_pool` is a canonical private IPv4 prefix containing enough
@@ -152,13 +156,13 @@ Startup is deliberately fail-closed and proceeds in this order:
 1. Validate the loopback listen address and trusted configuration file, then
    strictly decode its contents.
 2. Run host preflight checks.
-3. Construct the supervisor and exclusively lock the SQLite state store.
+3. Construct the supervisor, lock the state directory, and load the VM records.
 4. Reconcile all interrupted durable runtime ownership.
 5. Inventory jails, TAPs, and tagged firewall rules for orphans.
 6. Open the HTTP listener.
 
-The listener is unavailable during recovery. A recovery, inventory, database,
-or preflight failure exits the process instead of serving partially.
+The listener is unavailable during recovery. A recovery, inventory, state
+loading, or preflight failure stops the process.
 
 After startup, check both endpoints:
 
@@ -168,8 +172,9 @@ curl --fail http://127.0.0.1:8080/readyz
 ```
 
 `healthz` only proves that the HTTP process is responding. `readyz` reruns host
-preflight, including a create/chown/remove probe in `runtime_dir`, and is the
-stronger signal that host prerequisites for lifecycle work remain available.
+preflight, including a create/chown/remove probe in `runtime_dir`, and checks
+for a fatal state error. If a directory sync fails after a record replacement,
+correct the storage problem and restart to reload the committed records.
 
 ## Logs
 
@@ -211,15 +216,26 @@ across an orchestrator restart is not guaranteed.
 For a routine binary or configuration upgrade:
 
 1. Send SIGTERM and require a successful zero exit.
-2. Back up `state.db`, configuration, and any required boot images while
-   fire-fuse is stopped.
+2. Back up `<runtime_dir>/.fire-fuse-state/`, the configuration, and required
+   boot images while fire-fuse is stopped.
 3. Replace the binary or configuration.
 4. Start fire-fuse and require readiness before issuing lifecycle requests.
 
-Do not run two instances against the same state path. The second process fails
-the non-blocking `state.db.lock` acquisition. Do not delete the lock file to
-bypass a live owner; filesystem presence is not the same as holding its kernel
-lock.
+Only one fire-fuse process may manage a host. A second instance using the
+same runtime directory fails to acquire the exclusive directory lock. Never
+rename or replace the state directory while the service is running.
+
+### Upgrading from the previous store
+
+Before replacing a release that uses SQLite, drain all VMs and stop that
+release cleanly. If cleanup fails, use the old binary and configuration to
+complete recovery first. The two releases use different locks and must never
+run concurrently.
+
+Back up the old database and configuration, then remove `state_db` from the
+configuration. The strict decoder rejects that field. The new release starts
+with an empty history on first use and leaves the old database untouched.
+It cannot recover live resources from the old records.
 
 ## Recovery and orphan troubleshooting
 
@@ -229,11 +245,11 @@ ownership state.
 
 When startup reports a recovery failure:
 
-1. Preserve the complete error event and the current `state.db`.
+1. Preserve the complete error event and the full `.fire-fuse-state/` directory.
 2. Correct the reported permission, process, network, firewall, or filesystem
    problem.
 3. Restart fire-fuse and let recovery retry.
-4. Do not erase the database or VM directory merely to make startup proceed.
+4. Preserve the state and VM directories until ownership is resolved.
 
 Orphan inventory is read-only. It reports reserved jail paths, deterministic
 TAP names, or `fire-fuse:`-tagged firewall rules that do not match durable
@@ -255,7 +271,7 @@ derived VM ID. Firewall ownership requires the exact `fire-fuse:<tap-name>`
 comment.
 
 Do not delete an ambiguous resource based only on a familiar prefix. Resolve
-ownership during a maintenance window, retain the state database for evidence,
+ownership during a maintenance window, retain the lifecycle records for evidence,
 and remove host resources only after independently confirming they are stale.
 
 ## Current operational limits

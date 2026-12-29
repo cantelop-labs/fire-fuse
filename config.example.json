@@ -4,7 +4,6 @@
   "jailer_uid": 1000,
   "jailer_gid": 1000,
   "runtime_dir": "/var/lib/fire-fuse",
-  "state_db": "/var/lib/fire-fuse/state.db",
   "network": {
     "ip_bin": "/usr/sbin/ip",
     "iptables_bin": "/usr/sbin/iptables",

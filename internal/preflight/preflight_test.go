@@ -35,8 +35,8 @@ func TestCheck(t *testing.T) {
 	if ownership.uid != cfg.JailerUID || ownership.gid != cfg.JailerGID {
 		t.Errorf("ownership probe = %d:%d, want %d:%d", ownership.uid, ownership.gid, cfg.JailerUID, cfg.JailerGID)
 	}
-	if got := strings.Join(trustedFields, ","); got != "runtime_dir,state_db parent" {
-		t.Errorf("trusted directory checks = %q, want runtime and state parent", got)
+	if got := strings.Join(trustedFields, ","); got != "runtime_dir" {
+		t.Errorf("trusted directory checks = %q, want runtime_dir", got)
 	}
 	wantTrustedFiles := strings.Join([]string{
 		"firecracker_bin",
@@ -257,7 +257,6 @@ func hostFixture(t *testing.T) config.Config {
 		JailerUID:      1000,
 		JailerGID:      1000,
 		RuntimeDir:     runtimeDir,
-		StateDB:        filepath.Join(runtimeDir, "state.db"),
 		Network: config.NetworkConfig{
 			IPBin:       write("ip", "binary", 0o700),
 			IPTablesBin: write("iptables", "binary", 0o700),

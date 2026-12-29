@@ -2,7 +2,6 @@ package microvm
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -126,12 +125,9 @@ func TestStoresCheckpointRuntimeReturnsNotFound(t *testing.T) {
 	}
 }
 
-func TestSQLiteStorePersistsRuntimeCheckpointAcrossReopen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.db")
-	store, err := OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
+func TestFileStorePersistsRuntimeCheckpointAcrossReopen(t *testing.T) {
+	path := t.TempDir()
+	store := openTestFileStore(t, path)
 	at := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
 	machine := persistedStartingMachine("vm-durable-checkpoint", at)
 	if err := store.Create(machine); err != nil {
@@ -146,11 +142,7 @@ func TestSQLiteStorePersistsRuntimeCheckpointAcrossReopen(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	store, err = OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("reopen SQLite store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store = openTestFileStore(t, path)
 	stored, err := store.Get(machine.ID)
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
@@ -163,13 +155,6 @@ func TestSQLiteStorePersistsRuntimeCheckpointAcrossReopen(t *testing.T) {
 func checkpointStoreFactories() map[string]func(*testing.T) Store {
 	return map[string]func(*testing.T) Store{
 		"memory": func(*testing.T) Store { return NewMemoryStore() },
-		"sqlite": func(t *testing.T) Store {
-			store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
-			if err != nil {
-				t.Fatalf("OpenSQLiteStore() error = %v", err)
-			}
-			t.Cleanup(func() { _ = store.Close() })
-			return store
-		},
+		"file":   func(t *testing.T) Store { return openTestFileStore(t, t.TempDir()) },
 	}
 }

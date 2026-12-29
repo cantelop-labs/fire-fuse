@@ -3,7 +3,6 @@ package recovery
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,9 +38,9 @@ func (f *fakeRuntimeRecoverer) Recover(
 
 func TestReconcilePersistedRuntimes(t *testing.T) {
 	at := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
-	store, err := microvm.OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
+	store, err := microvm.OpenFileStore(t.TempDir())
 	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
+		t.Fatalf("OpenFileStore() error = %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	machines := []microvm.Machine{

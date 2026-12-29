@@ -2,18 +2,16 @@ package microvm
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 )
 
-func TestSQLiteStorePersistsCreateGetAndList(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.db")
-	store, err := OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
+func TestFileStorePersistsCreateGetAndList(t *testing.T) {
+	path := t.TempDir()
+	store := openTestFileStore(t, path)
 	createdAt := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
 	vmB := persistedStartingMachine("vm-b", createdAt)
 	vmA := persistedStartingMachine("vm-a", createdAt.Add(time.Second))
@@ -30,11 +28,7 @@ func TestSQLiteStorePersistsCreateGetAndList(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	store, err = OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("reopen SQLite store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store = openTestFileStore(t, path)
 	got, err := store.Get(vmB.ID)
 	if err != nil {
 		t.Fatalf("Get(vm-b) error = %v", err)
@@ -80,23 +74,15 @@ func TestMachineRecordRoundTripsCompleteRuntimeOwnership(t *testing.T) {
 	}
 }
 
-func TestSQLiteStoreGetNotFound(t *testing.T) {
-	store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+func TestFileStoreGetNotFound(t *testing.T) {
+	store := openTestFileStore(t, t.TempDir())
 	if _, err := store.Get("missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get() error = %v, want ErrNotFound", err)
 	}
 }
 
-func TestSQLiteStoreRejectsInvalidMachine(t *testing.T) {
-	store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+func TestFileStoreRejectsInvalidMachine(t *testing.T) {
+	store := openTestFileStore(t, t.TempDir())
 	if err := store.Create(Machine{ID: "vm-incomplete"}); !errors.Is(err, ErrInvalidMachineRecord) {
 		t.Fatalf("Create() error = %v, want ErrInvalidMachineRecord", err)
 	}
@@ -109,33 +95,29 @@ func TestSQLiteStoreRejectsInvalidMachine(t *testing.T) {
 	}
 }
 
-func TestSQLiteStoreRejectsCorruptOrMismatchedRecord(t *testing.T) {
+func TestFileStoreRejectsCorruptOrMismatchedRecord(t *testing.T) {
 	tests := []struct {
 		name   string
 		id     string
-		state  State
 		record string
 	}{
-		{name: "malformed JSON", id: "vm-a", state: StateStarting, record: `{"id":`},
-		{name: "unknown field", id: "vm-a", state: StateStarting, record: `{"extra":true}`},
-		{name: "trailing JSON", id: "vm-a", state: StateStarting, record: string(mustEncodeMachineRecord(t, persistedStartingMachine("vm-a", time.Now().UTC()))) + `{}`},
-		{name: "mismatched index", id: "vm-index", state: StateStarting, record: string(mustEncodeMachineRecord(t, persistedStartingMachine("vm-record", time.Now().UTC())))},
+		{name: "malformed JSON", id: "vm-a", record: `{"id":`},
+		{name: "unknown field", id: "vm-a", record: `{"extra":true}`},
+		{name: "trailing JSON", id: "vm-a", record: string(mustEncodeMachineRecord(t, persistedStartingMachine("vm-a", time.Now().UTC()))) + `{}`},
+		{name: "mismatched filename", id: "vm-index", record: string(mustEncodeMachineRecord(t, persistedStartingMachine("vm-record", time.Now().UTC())))},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
-			if err != nil {
-				t.Fatalf("OpenSQLiteStore() error = %v", err)
+			root := t.TempDir()
+			dir := filepath.Join(root, stateDirName)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = store.Close() })
-			if _, err := store.db.Exec(
-				"INSERT INTO machines (id, state, record) VALUES (?, ?, ?)",
-				test.id, test.state, []byte(test.record),
-			); err != nil {
-				t.Fatalf("insert test record: %v", err)
+			if err := os.WriteFile(filepath.Join(dir, test.id+".json"), []byte(test.record), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			if _, err := store.Get(test.id); !errors.Is(err, ErrInvalidMachineRecord) {
-				t.Fatalf("Get() error = %v, want ErrInvalidMachineRecord", err)
+			if _, err := OpenFileStore(root); !errors.Is(err, ErrInvalidMachineRecord) {
+				t.Fatalf("OpenFileStore() error = %v, want ErrInvalidMachineRecord", err)
 			}
 		})
 	}

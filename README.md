@@ -82,7 +82,7 @@ file beneath a trusted hierarchy before running this root-level harness.
 
 The integration configuration uses the normal strict schema to select binaries,
 jailer identity, networking, and boot artifacts. The harness replaces its
-runtime and SQLite paths with a short isolated directory beneath `/var`, checks
+runtime path with a short isolated directory beneath `/var`, checks
 the complete host preflight contract, and removes the directory afterward. Its
 lifecycle test starts one 1-vCPU, 128-MiB microVM through the production
 supervisor, verifies its durable process, jail, TAP, and firewall ownership,
@@ -135,8 +135,8 @@ The request waits for Firecracker's API socket, configures the guest, and issues
 `InstanceStart`. On success, the API returns `202 Accepted` with a record in the
 `running` state. The record includes the guest-visible assignment as a `network`
 object with `guest_ip`, `gateway_ip`, `subnet`, and `guest_mac` fields. Records
-without an assignment omit that object. Lifecycle records are stored in the
-configured SQLite database and survive fire-fuse process restarts.
+without an assignment omit that object. The host keeps lifecycle records in
+`<runtime_dir>/.fire-fuse-state/` across fire-fuse process restarts.
 
 Creation errors use stable categories: malformed specifications return
 `invalid_request`, missing profiles return `unknown_profile`, and Firecracker
@@ -173,15 +173,17 @@ so another DELETE can retry it.
 
 ## Host configuration
 
-`config.example.json` documents the host-owned Firecracker, jailer, runtime,
-SQLite state database, and profile paths, plus the `ip` and `iptables` binaries
-and private IPv4 pool used for networking.
+`config.example.json` documents the Firecracker, jailer, runtime, and profile
+paths, plus the `ip` and `iptables` binaries and private IPv4 pool used for
+networking.
 Configuration decoding is strict, and all paths must be absolute. Profile names
 are the only boot-artifact selector exposed to API callers.
 
-The SQLite store holds a non-blocking exclusive lock in a sibling `.lock` file
-for its entire lifetime. A second fire-fuse process using the same state path
-fails before opening the database or managing host resources.
+Use a persistent local filesystem for `runtime_dir`. The service locks its
+private state directory for its lifetime and loads one JSON record per VM at
+startup. A second process using the same runtime directory fails before
+recovery. For older configurations, follow the
+[upgrade instructions](docs/operations.md#upgrading-from-the-previous-store).
 
 The required `limits` object declares host-wide ceilings for active VMs, total
 vCPUs, total memory, and concurrent starts. Values are validated at startup and
@@ -258,11 +260,11 @@ it does not reattach to microVMs that survived a fire-fuse process crash. A live
 recorded process is verified by PID, Linux boot ID, and process start time, then
 terminated and observed through a Linux pidfd so PID reuse cannot redirect a
 signal. Stale process identities are never signaled. Cleanup checkpoints each
-released firewall, TAP, address, and jail resource in SQLite; any incomplete
-recovery prevents the HTTP listener from opening. Jail and socket paths remain
-derived from trusted host configuration rather than persisted as authoritative
-paths. Startup also inventories the reserved jail directory and deterministic
-TAP namespace, plus tagged rules in the `FORWARD` and `POSTROUTING` chains.
+released firewall, TAP, address, and jail resource in the VM's host record.
+Incomplete recovery prevents the HTTP listener from opening. The service
+derives jail and socket paths from trusted host configuration. Startup also
+inventories the reserved jail directory and deterministic TAP namespace,
+plus tagged rules in the `FORWARD` and `POSTROUTING` chains.
 Unowned resources are reported and block startup, but are not automatically
 deleted.
 Candidate TAPs must have an alias whose VM ID derives that exact deterministic

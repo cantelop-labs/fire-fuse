@@ -36,7 +36,6 @@ type Config struct {
 	JailerUID      int                `json:"jailer_uid"`
 	JailerGID      int                `json:"jailer_gid"`
 	RuntimeDir     string             `json:"runtime_dir"`
-	StateDB        string             `json:"state_db"`
 	Network        NetworkConfig      `json:"network"`
 	Limits         LimitsConfig       `json:"limits"`
 	Timeouts       TimeoutsConfig     `json:"timeouts"`
@@ -151,12 +150,6 @@ func (c Config) Validate() error {
 	}
 	if err := validateAbsolutePath("runtime_dir", c.RuntimeDir); err != nil {
 		return err
-	}
-	if err := validateAbsolutePath("state_db", c.StateDB); err != nil {
-		return err
-	}
-	if c.StateDB == c.RuntimeDir {
-		return fmt.Errorf("%w: state_db must name a file, not runtime_dir", ErrInvalid)
 	}
 	if err := validateAbsolutePath("network.ip_bin", c.Network.IPBin); err != nil {
 		return err

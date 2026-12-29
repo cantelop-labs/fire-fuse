@@ -2,17 +2,13 @@ package microvm
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
-func TestSQLiteStorePersistsLifecycleMutations(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.db")
-	store, err := OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
+func TestFileStorePersistsLifecycleMutations(t *testing.T) {
+	path := t.TempDir()
+	store := openTestFileStore(t, path)
 	createdAt := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
 	machine := persistedStartingMachine("vm-lifecycle", createdAt)
 	if err := store.Create(machine); err != nil {
@@ -56,11 +52,7 @@ func TestSQLiteStorePersistsLifecycleMutations(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	store, err = OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("reopen SQLite store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store = openTestFileStore(t, path)
 	stored, err := store.Get(machine.ID)
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
@@ -70,12 +62,8 @@ func TestSQLiteStorePersistsLifecycleMutations(t *testing.T) {
 	}
 }
 
-func TestSQLiteStoreFailPreservesRuntimeOwnership(t *testing.T) {
-	store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+func TestFileStoreFailPreservesRuntimeOwnership(t *testing.T) {
+	store := openTestFileStore(t, t.TempDir())
 	at := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
 	machine := persistedStartingMachine("vm-failed", at)
 	if err := store.Create(machine); err != nil {
@@ -105,12 +93,8 @@ func TestSQLiteStoreFailPreservesRuntimeOwnership(t *testing.T) {
 	}
 }
 
-func TestSQLiteStoreMutationErrorsLeaveRecordUnchanged(t *testing.T) {
-	store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+func TestFileStoreMutationErrorsLeaveRecordUnchanged(t *testing.T) {
+	store := openTestFileStore(t, t.TempDir())
 	at := time.Date(2026, time.July, 21, 12, 0, 0, 0, time.UTC)
 	machine := persistedStartingMachine("vm-unchanged", at)
 	if err := store.Create(machine); err != nil {
@@ -132,12 +116,8 @@ func TestSQLiteStoreMutationErrorsLeaveRecordUnchanged(t *testing.T) {
 	}
 }
 
-func TestSQLiteStoreMutationsReturnNotFound(t *testing.T) {
-	store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore() error = %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+func TestFileStoreMutationsReturnNotFound(t *testing.T) {
+	store := openTestFileStore(t, t.TempDir())
 	for name, operation := range map[string]func() error{
 		"activate": func() error {
 			_, err := store.Activate("missing", persistedRuntimeInfo(), time.Now())

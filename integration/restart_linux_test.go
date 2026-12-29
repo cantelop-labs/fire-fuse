@@ -23,7 +23,6 @@ import (
 const (
 	crashHelperEnv     = "FIRE_FUSE_CRASH_HELPER"
 	crashRuntimeEnv    = "FIRE_FUSE_CRASH_RUNTIME_DIR"
-	crashStateEnv      = "FIRE_FUSE_CRASH_STATE_DB"
 	crashResultEnv     = "FIRE_FUSE_CRASH_RESULT"
 	crashParentPIDEnv  = "FIRE_FUSE_CRASH_PARENT_PID"
 	crashHelperEnabled = "1"
@@ -70,7 +69,6 @@ func TestFirecrackerRestartRecovery(t *testing.T) {
 	command.Env = append(os.Environ(),
 		crashHelperEnv+"="+crashHelperEnabled,
 		crashRuntimeEnv+"="+h.Config.RuntimeDir,
-		crashStateEnv+"="+h.Config.StateDB,
 		crashResultEnv+"="+resultPath,
 		crashParentPIDEnv+"="+strconv.Itoa(os.Getpid()),
 	)
@@ -89,7 +87,7 @@ func TestFirecrackerRestartRecovery(t *testing.T) {
 		t.Fatalf("crash helper returned an empty VM ID\n%s", readCrashLog(logPath))
 	}
 
-	store, err := microvm.OpenSQLiteStore(h.Config.StateDB)
+	store, err := microvm.OpenFileStore(h.Config.RuntimeDir)
 	if err != nil {
 		t.Fatalf("reopen lifecycle store after crash: %v", err)
 	}
@@ -130,7 +128,7 @@ func TestFirecrackerRestartRecovery(t *testing.T) {
 }
 
 // TestFirecrackerCrashHelper runs only as a child of TestFirecrackerRestartRecovery.
-// os.Exit deliberately bypasses defers so SQLite and runtime resources are left
+// os.Exit deliberately bypasses defers so lifecycle records and resources are left
 // exactly as they would be after an abrupt orchestrator process exit.
 func TestFirecrackerCrashHelper(t *testing.T) {
 	if os.Getenv(crashHelperEnv) != crashHelperEnabled ||
@@ -139,7 +137,7 @@ func TestFirecrackerCrashHelper(t *testing.T) {
 	}
 
 	cfg := crashHelperConfig(t)
-	store, err := microvm.OpenSQLiteStore(cfg.StateDB)
+	store, err := microvm.OpenFileStore(cfg.RuntimeDir)
 	if err != nil {
 		t.Fatalf("open crash-helper lifecycle store: %v", err)
 	}
@@ -187,7 +185,6 @@ func crashHelperConfig(t *testing.T) config.Config {
 		t.Fatalf("select crash-helper profile %q: %v", profileName, err)
 	}
 	cfg.RuntimeDir = requiredEnvironment(t, crashRuntimeEnv)
-	cfg.StateDB = requiredEnvironment(t, crashStateEnv)
 	cfg.Profiles = map[string]config.Profile{profileName: profile}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("validate crash-helper configuration: %v", err)
@@ -210,7 +207,7 @@ func writeCrashResult(path, vmID string) (err error) {
 }
 
 func recoverAfterCrash(h harness) (err error) {
-	store, err := microvm.OpenSQLiteStore(h.Config.StateDB)
+	store, err := microvm.OpenFileStore(h.Config.RuntimeDir)
 	if err != nil {
 		return err
 	}

@@ -29,7 +29,7 @@ func TestFirecrackerLifecycle(t *testing.T) {
 		)
 	}
 
-	store, err := microvm.OpenSQLiteStore(h.Config.StateDB)
+	store, err := microvm.OpenFileStore(h.Config.RuntimeDir)
 	if err != nil {
 		t.Fatalf("open isolated lifecycle store: %v", err)
 	}

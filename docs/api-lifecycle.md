@@ -87,7 +87,9 @@ be started.
 
 ### Readiness
 
-`GET /readyz` reruns the configured host preflight checks.
+`GET /readyz` reruns host preflight and checks for a fatal lifecycle store
+error. If a directory sync fails after a record replacement, the service
+reports itself unavailable until restart.
 
 | Status | Meaning |
 | --- | --- |
@@ -230,7 +232,9 @@ delete lifecycle history.
 
 ## Durability and restart guarantees
 
-- Lifecycle records and runtime ownership checkpoints are stored in SQLite.
+- The host atomically replaces `<runtime_dir>/.fire-fuse-state/<vm-id>.json`
+  on each lifecycle change or runtime ownership checkpoint. These records
+  survive jail removal and contain no guest disk data.
 - Each host resource acquisition and release is checkpointed, so cleanup can
   resume after interruption.
 - Startup recovery runs before the HTTP listener opens. It cleans surviving or
