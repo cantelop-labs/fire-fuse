@@ -9,53 +9,16 @@ import (
 	"time"
 )
 
-func TestLoad(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	contents := `{
-  "firecracker_bin": "/usr/local/bin/firecracker",
-  "jailer_bin": "/usr/local/bin/jailer",
-  "jailer_uid": 1000,
-  "jailer_gid": 1000,
-  "runtime_dir": "/var/lib/fire-fuse",
-  "network": {
-    "ip_bin": "/usr/sbin/ip",
-    "iptables_bin": "/usr/sbin/iptables",
-    "address_pool": "172.16.0.0/16"
-  },
-  "limits": {
-    "max_vms": 32,
-    "max_total_vcpus": 32,
-    "max_total_memory_mib": 32768,
-    "max_concurrent_starts": 2
-  },
-  "timeouts": {
-    "startup": "30s",
-    "api_socket": "5s",
-    "shutdown_grace": "5s",
-    "shutdown_force": "5s",
-    "cleanup": "5s",
-    "http_request_read": "10s",
-    "http_idle": "30s",
-    "server_shutdown": "5s"
-  },
-  "profiles": {
-    "ubuntu-24": {
-      "kernel_image": "/var/lib/fire-fuse/images/vmlinux",
-      "rootfs_image": "/var/lib/fire-fuse/images/ubuntu.ext4",
-      "boot_args": "console=ttyS0 reboot=k panic=1"
-    }
-  }
-}`
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-
-	cfg, err := Load(path)
+func TestLoadExampleConfig(t *testing.T) {
+	cfg, err := Load(filepath.Join("..", "..", "config.example.json"))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 	if cfg.FirecrackerBin != "/usr/local/bin/firecracker" {
 		t.Errorf("FirecrackerBin = %q", cfg.FirecrackerBin)
+	}
+	if cfg.RuntimeDir != "/var/lib/fire-fuse" {
+		t.Errorf("RuntimeDir = %q", cfg.RuntimeDir)
 	}
 	if cfg.Network.IPBin != "/usr/sbin/ip" ||
 		cfg.Network.IPTablesBin != "/usr/sbin/iptables" ||
@@ -72,8 +35,35 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetProfile() error = %v", err)
 	}
-	if profile.RootFSImage != "/var/lib/fire-fuse/images/ubuntu.ext4" {
+	if profile.RootFSImage != "/var/lib/fire-fuse/images/ubuntu-24.ext4" {
 		t.Errorf("RootFSImage = %q", profile.RootFSImage)
+	}
+}
+
+func TestLoadStagingConfig(t *testing.T) {
+	template, err := os.ReadFile(filepath.Join("..", "..", "deploy", "hetzner", "config.staging.json.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := strings.NewReplacer(
+		"@@JAILER_UID@@", "1001",
+		"@@JAILER_GID@@", "1002",
+		"@@ADDRESS_POOL@@", "172.31.0.0/16",
+	).Replace(string(template))
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(rendered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RuntimeDir != "/var/lib/fire-fuse/runtime" {
+		t.Errorf("RuntimeDir = %q", cfg.RuntimeDir)
+	}
+	if cfg.JailerUID != 1001 || cfg.JailerGID != 1002 || cfg.Network.AddressPool != "172.31.0.0/16" {
+		t.Error("rendered configuration did not preserve the jailer identity and address pool")
 	}
 }
 
