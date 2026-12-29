@@ -28,9 +28,9 @@ untracked defect. The target-host run closes FFSA-005.
 ## Findings
 
 Each finding describes the original `463d32c` baseline. The status and evidence
-below apply to the audited commits. The later switch from SQLite to host-side
-JSON records falls outside this audit. See [operations](operations.md#suggested-filesystem-layout)
-for the current storage layout.
+below apply to the audited commits. The current
+[host-side JSON records](operations.md#suggested-filesystem-layout) fall
+outside the scope of that review.
 
 ### FFSA-001: TAP cleanup does not verify positive ownership
 
@@ -75,16 +75,13 @@ The affected paths include:
 - kernel and rootfs source images;
 - `runtime_dir` and its derived jail hierarchy;
 - the configuration file; and
-- the SQLite state database and its parent directory.
+- the lifecycle state file and its parent directory.
 
-This matters because the service runs as root. Asset validation and copying are
-separate pathname operations, the SQLite database is reopened by pathname after
-its mode is set, and jail cleanup recursively removes a VM directory derived
-under `runtime_dir`. A writable or replaceable parent can therefore turn an
-otherwise safe derived path into a privileged read, execution, state, or cleanup
-target. The SQLite lock file already rejects a final symlink with `O_NOFOLLOW`,
-and runtime manifests do the same, but the database and broader hierarchy do
-not receive equivalent protection.
+The service runs as root. A writable parent can redirect a privileged operation
+between path validation and use. The audited code copied assets after checking
+them, reopened lifecycle state by pathname after setting its permissions, and
+recursively removed VM directories under `runtime_dir`. The final symlink check
+on a runtime manifest alone could not protect its parent hierarchy.
 
 The packaged systemd layout substantially mitigates this finding: systemd
 creates `/etc/fire-fuse` and `/var/lib/fire-fuse` as root-owned `0750`
@@ -94,11 +91,9 @@ currently rejected when they violate those assumptions.
 
 **Required remediation:** add a shared preflight policy that resolves configured
 paths, rejects unsafe final symlinks, and verifies ownership and write bits on
-the relevant files and parent directories. The state database must reject a
-final symlink and require a trusted parent before SQLite opens it. The policy
-should accommodate legitimate root-controlled distribution symlinks by
-validating their resolved targets rather than banning all symlink components
-indiscriminately.
+the relevant files and parent directories. Require a trusted parent for
+lifecycle state. Allow root-controlled distribution symlinks after validating
+their resolved targets.
 
 ### FFSA-003: HTTP request bodies have no read deadline
 
@@ -158,13 +153,13 @@ The following boundaries are implemented correctly in the reviewed code:
 
 - The API accepts only numeric loopback listener addresses and rejects wildcard,
   hostname, non-loopback, and port-zero values.
-- API JSON is strict, request bodies are size-limited, VM IDs have a narrow
-  grammar, and SQL statements use parameters.
+- API JSON is strict, request bodies are size-limited, and VM IDs have a
+  narrow grammar.
 - Admission limits bound VM count, aggregate vCPUs and memory, and concurrent
   starts.
-- SQLite uses one process-wide nonblocking file lock, schema versioning, strict
-  record decoding, index-to-record consistency checks, delete journaling, and
-  full synchronous durability.
+- An exclusive process lock protects lifecycle state. The service checks each
+  decoded record against its VM ID and synchronizes writes before reporting
+  success.
 - Runtime paths are derived from validated configuration and VM ID rather than
   accepted from persisted records. Runtime manifests are size-limited, strict,
   nonsymlinked, permission-checked, and identity-checked.
@@ -221,12 +216,11 @@ group/world-writable. Executables, boot images, and configuration must resolve
 to root-owned, regular, non-writable files. Root-controlled symlinks are
 allowed, but a symlink beneath an unsafe parent is rejected.
 
-Runtime-directory trust is established before the create/chown probe runs. The
-SQLite parent receives the same trust check; the final database file is opened
-with `O_NOFOLLOW`, validated by descriptor as regular and owned by the effective
-service UID, and set to mode `0600`. Configuration trust is established before
-strict JSON decoding. The privileged service and real-host integration harness
-both use trusted configuration loading.
+The follow-up verified the runtime directory before the create/chown probe
+and checked the parent of the lifecycle state file. The service opened that
+file with `O_NOFOLLOW`, verified its type and owner by descriptor, and set its
+mode to `0600`. Both the service and the integration harness verified
+configuration trust before strict JSON decoding.
 
 ### FFSA-003
 

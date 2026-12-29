@@ -225,18 +225,6 @@ Only one fire-fuse process may manage a host. A second instance using the
 same runtime directory fails to acquire the exclusive directory lock. Never
 rename or replace the state directory while the service is running.
 
-### Upgrading from the previous store
-
-Before replacing a release that uses SQLite, drain all VMs and stop that
-release cleanly. If cleanup fails, use the old binary and configuration to
-complete recovery first. The two releases use different locks and must never
-run concurrently.
-
-Back up the old database and configuration, then remove `state_db` from the
-configuration. The strict decoder rejects that field. The new release starts
-with an empty history on first use and leaves the old database untouched.
-It cannot recover live resources from the old records.
-
 ## Recovery and orphan troubleshooting
 
 Recovery errors are intentionally fatal. Each cleanup release is checkpointed,

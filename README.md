@@ -182,8 +182,8 @@ are the only boot-artifact selector exposed to API callers.
 Use a persistent local filesystem for `runtime_dir`. The service locks its
 private state directory for its lifetime and loads one JSON record per VM at
 startup. A second process using the same runtime directory fails before
-recovery. For older configurations, follow the
-[upgrade instructions](docs/operations.md#upgrading-from-the-previous-store).
+recovery. See the [host filesystem layout](docs/operations.md#suggested-filesystem-layout)
+for the paths and permissions.
 
 The required `limits` object declares host-wide ceilings for active VMs, total
 vCPUs, total memory, and concurrent starts. Values are validated at startup and
